@@ -1,0 +1,31 @@
+.root {
+ -base:#1a1b1e; -side:#212225; -bar:#151618; -surface:#2b2d31; -select:#393c40;
+ -ink:#f2f2ef; -dim:#afb0b4; -line:#313338; -own:#37443f; -signal:#abceb9;
+ -fx-background-color:-base;-fx-font-family:"DejaVu Sans";-fx-font-size:14px;
+}
+.light {-base:#ffffff;-side:#f3f4f4;-bar:#e5e7e7;-surface:#ebeded;-select:#d5d9d9;-ink:#202124;-dim:#565b5d;-line:#dedede;-own:#dcebe1;-signal:#325744;}
+.label,.button,.check-box,.menu-item .label{-fx-text-fill:-ink}
+.rail{-fx-background-color:-bar;-fx-padding:14 8 12 8;}
+.nav{-fx-background-color:-side;-fx-padding:12 9 10 9;}
+.label.caption,.caption{-fx-font-size:0.87em;-fx-text-fill:-dim;}
+.heading{-fx-font-size:1.28em;-fx-font-weight:bold;}
+.strong{-fx-font-weight:bold;}
+.button,.toggle-button{-fx-background-color:transparent;-fx-padding:9;-fx-cursor:hand;-fx-background-radius:8;}
+.button:hover,.menu-item:focused,.line:hover{-fx-background-color:-surface}
+.button:focused{-fx-border-color:-dim;-fx-border-radius:8;-fx-border-insets:-1;}
+.active,.button.active,.line.active{-fx-background-color:-select;}
+.avatar{-fx-background-radius:100;-fx-background-color:-own;-fx-font-weight:bold;}
+.line{-fx-padding:10 9;-fx-background-radius:8;-fx-cursor:hand;}
+.top{-fx-padding:12 18;-fx-border-width:0 0 1 0;-fx-border-color:-line;}
+.text-field,.combo-box,.text-area,.text-area .content,.context-menu,.dialog-pane{-fx-background-color:-surface;-fx-background-radius:8;-fx-text-fill:-ink;-fx-prompt-text-fill:-dim;-fx-highlight-fill:#617269;}
+.text-field{-fx-padding:10 11;}
+.context-menu{-fx-padding:5;}
+.menu-item{-fx-padding:8 12;}
+.scroll-pane,.scroll-pane>.viewport,.list-view,.list-cell,.scroll-bar,.scroll-bar .track,.scroll-bar .increment-button,.scroll-bar .decrement-button{-fx-background-color:transparent;-fx-padding:0;}
+.scroll-bar .thumb{-fx-background-color:-select;-fx-background-radius:10;}
+.scroll-bar:vertical{-fx-pref-width:8;}
+.bubble{-fx-background-color:-surface;-fx-background-radius:4 13 13 13;-fx-padding:11 14;}
+.mine{-fx-background-color:-own;-fx-background-radius:13 4 13 13;}
+.reply{-fx-border-color:-signal;-fx-border-width:0 0 0 2;-fx-padding:2 8;}
+.compose{-fx-padding:5 6;-fx-background-radius:11;-fx-background-color:-surface;}
+.signal{-fx-text-fill:-signal;}

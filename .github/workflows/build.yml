@@ -1,0 +1,60 @@
+name: Photon
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '27'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and stage
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:check :desktop:installDist :desktop:run -Psmoke
+          cp LUCIDE-LICENSE desktop/build/install/desktop/lib/
+      - name: Package
+        shell: pwsh
+        run: |
+          jpackage --type app-image --input desktop/build/install/desktop/lib --main-jar desktop.jar --main-class ru.astronika.photon.Launch --name Photon --dest out --add-modules java.desktop,java.sql,java.xml,jdk.unsupported,java.logging,java.naming,java.management,jdk.charsets,java.scripting,jdk.unsupported.desktop --java-options '--enable-native-access=ALL-UNNAMED'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($IsLinux) { tar czf Photon-Linux.tar.gz -C out Photon }
+          else { Compress-Archive -Path out/Photon -DestinationPath Photon-Windows.zip }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Photon-${{ runner.os }}
+          path: |
+            Photon-Windows.zip
+            Photon-Linux.tar.gz
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: gradle -Pmobile :android:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Photon-Android
+          path: android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

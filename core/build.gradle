@@ -1,0 +1,9 @@
+plugins { id 'java-library' }
+java { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
+tasks.withType(JavaCompile).configureEach { options.release=17 }
+def local=System.getenv('PHOTON_DEPS')
+dependencies {
+    if(local) testImplementation fileTree(dir:local,include:['*junit-platform-console-standalone*.jar'])
+    else testImplementation 'org.junit.platform:junit-platform-console-standalone:6.1.1'
+}
+test { useJUnitPlatform(); testLogging { events 'passed','failed';showStandardStreams=true } }

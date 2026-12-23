@@ -1,0 +1,25 @@
+plugins { id 'application' }
+application {
+    mainClass='ru.astronika.photon.Launch'
+    applicationDefaultJvmArgs=['--enable-native-access=ALL-UNNAMED']
+}
+def os=System.getProperty('os.name').startsWith('Windows')?'win':'linux'
+def fx=System.getenv('PHOTON_FX')
+def local=System.getenv('PHOTON_DEPS')
+dependencies {
+    implementation project(':core')
+    if(fx) implementation fileTree(dir:fx,include:['javafx.base.jar','javafx.controls.jar','javafx.graphics.jar','javafx.swing.jar'])
+    else ['base','graphics','controls','swing'].each { implementation "org.openjfx:javafx-${it}:27:${os}" }
+    if(local) implementation fileTree(dir:local,include:['*sqlite-jdbc*.jar','*slf4j*.jar'])
+    else {
+        implementation 'org.xerial:sqlite-jdbc:3.55.0.0'
+        implementation 'org.slf4j:slf4j-simple:2.0.18'
+    }
+}
+tasks.withType(JavaExec).configureEach {
+    jvmArgs "--enable-native-access=ALL-UNNAMED"
+    if(fx) systemProperty 'java.library.path',fx
+    if(project.hasProperty('smoke')) {
+        jvmArgs '-Dglass.platform=Headless','-Dprism.order=sw','-Dphoton.smoke=true'
+    }
+}
