@@ -1,6 +1,22 @@
 package ru.astronika.photon;
 
 public final class Check {
+    @org.junit.jupiter.api.Test public void forwardKeepsUnsentReply() throws Exception {
+        Workspace w=new Workspace(null);
+        String src=w.last(w.get("current")), dest=w.list("chats").get(1), reply=w.last(dest);
+        w.set("draft."+dest,"Несохранённый ответ");
+        w.set("reply."+dest,reply);
+        String copy=w.forward(src,dest);
+        org.junit.jupiter.api.Assertions.assertEquals(w.title(src),w.title(copy));
+        org.junit.jupiter.api.Assertions.assertEquals("",w.get("reply."+copy));
+        org.junit.jupiter.api.Assertions.assertEquals("Несохранённый ответ",w.get("draft."+dest));
+        org.junit.jupiter.api.Assertions.assertEquals(reply,w.get("reply."+dest));
+        String sent=w.send(dest,"Я",w.get("draft."+dest));
+        org.junit.jupiter.api.Assertions.assertEquals(reply,w.get("reply."+sent));
+        org.junit.jupiter.api.Assertions.assertEquals("",w.get("draft."+dest));
+        w.switchTo("m");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,()->w.forward(src,dest));
+    }
     static int checks;
     static void expect(boolean b){if(!b)throw new AssertionError("Check "+checks);checks++;}
     @org.junit.jupiter.api.Test public void roundTrip()throws Exception{

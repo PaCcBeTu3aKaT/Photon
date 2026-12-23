@@ -200,7 +200,7 @@ public final class Photon extends Application {
             tags.getItems().add(act("Новая метка",()->ask("Метка","",n->w.add("tags."+i,w.create("tags",n)))));
             menu.getItems().add(tags);
         }else if(!c.equals("feed"))menu.getItems().add(act("Ответить",()->w.set("reply."+c,i)));
-        Menu forward=new Menu("Переслать");for(String d:w.list("chats"))forward.getItems().add(act(w.title(d),()->w.send(d,"Я",w.title(i))));
+        Menu forward=new Menu("Переслать");for(String d:w.list("chats"))forward.getItems().add(act(w.title(d),()->w.forward(i,d)));
         menu.getItems().add(forward);
         if(own&&!c.equals("saved"))menu.getItems().addAll(act("Редактировать",()->ask("Сообщение",w.title(i),x->w.set("title."+i,x))),act("Удалить",()->w.delete(i)));
         HBox h=row(box);h.setPadding(new Insets(6,18,6,18));if(own&&!flat)h.setAlignment(Pos.CENTER_RIGHT);

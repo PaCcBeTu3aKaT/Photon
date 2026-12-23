@@ -47,11 +47,20 @@ public final class Workspace {
     public String create(String key,String name){String i=id();set("title."+i,name.trim());add(key,i);return i;}
     public String chat(String name,String kind){String i=create("chats",name);set("type."+i,kind);return i;}
     public String send(String chat,String author,String text){
+        return append(chat,author,text,author.equals("Я"));
+    }
+    public String forward(String message,String destination){
+        String source=get("origin."+message);
+        if(source.isEmpty()||!list("history."+source).contains(message)||!list("chats").contains(destination))
+            throw new IllegalArgumentException("Сообщение или чат недоступны");
+        return append(destination,"Я",title(message),false);
+    }
+    private String append(String chat,String author,String text,boolean consumeDraft){
         if(text.trim().isEmpty())throw new IllegalArgumentException("Пустое сообщение");
         String i=create("history."+chat,text);
         set("author."+i,author);set("origin."+i,chat);
         set("time."+i,String.valueOf(System.currentTimeMillis()));
-        if(author.equals("Я")){
+        if(consumeDraft){
             set("reply."+i,get("reply."+chat));set("reply."+chat,"");set("draft."+chat,"");
         }
         return i;
@@ -71,6 +80,7 @@ public final class Workspace {
             out.sort(Comparator.comparingLong(i->Long.parseLong(get("time."+i))));
         }else out=chat.equals("saved")?list("saved"):list("history."+chat);
         String q=filter.trim().toLowerCase(Locale.ROOT);
+        if(q.isEmpty()&&tag.isEmpty())return out;
         out.removeIf(i->(!tag.isEmpty()&&!list("tags."+i).contains(tag))||
             !(title(i)+" "+get("author."+i)+" "+time(i,"dd.MM.yyyy")+" "+title(get("origin."+i))).toLowerCase(Locale.ROOT).contains(q));
         return out;
