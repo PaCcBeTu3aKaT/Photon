@@ -27,6 +27,23 @@ class MainActivity : Activity() {
     private var call = ""
     private var search = ""
     private val pages:Pages by lazy { Pages(model,mobile) }
+    private val netWorker=Executors.newSingleThreadExecutor()
+    private val live:NetworkPages by lazy {
+        NetworkPages(mobile,netWorker,java.util.concurrent.Executor{r->runOnUiThread{if(!isDestroyed&&!isFinishing)r.run()}},
+            {page->routes.clear();panel{page}},
+            {done->
+                val key=input("Ключ текущего сеанса").apply{
+                    inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+                }
+                AlertDialog.Builder(this).setTitle("Ключ тестового аккаунта").setView(key)
+                    .setPositiveButton("Войти"){_,_->done.accept(key.text.toString());key.text.clear()}
+                    .setNegativeButton("Отмена",null).show()
+            })
+    }
+    override fun onDestroy(){
+        live.disconnect();netWorker.shutdownNow();panelDialog?.dismiss();super.onDestroy()
+    }
     private val routes=java.util.ArrayDeque<java.util.function.Supplier<Pages.Page>>()
     private var panelDialog:AlertDialog?=null
     private var exportData=""
@@ -41,7 +58,7 @@ class MainActivity : Activity() {
     private fun panel(body:()->Pages.Page){mobile.show(java.util.function.Supplier{body()})}
     private fun showPage(){
         panelDialog?.dismiss()
-        if(routes.isEmpty()){draw();return}
+        if(routes.isEmpty()){live.disconnect();draw();return}
         val page=routes.peek()!!.get()
         val content=box().apply{setBackgroundColor(bg)}
         val scroll=ScrollView(this).apply{addView(content)}
@@ -72,7 +89,7 @@ class MainActivity : Activity() {
         override fun confirm(question:String,yes:Runnable){this@MainActivity.confirm(question){guarded{yes.run()}}}
         override fun open(c:String,m:String){close();toMessage(c,m)}
         override fun refresh(){save();showPage()}
-        override fun close(){panelDialog?.dismiss();routes.clear();selecting=false;chosen.clear();draw()}
+        override fun close(){live.disconnect();panelDialog?.dismiss();routes.clear();selecting=false;chosen.clear();draw()}
         override fun export(file:String,content:String){
             exportData=content
             startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{
@@ -308,7 +325,7 @@ class MainActivity : Activity() {
     private fun open(id:String){if(!model.d.visible(id))return
         chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
     private fun account(id:String){
-        player?.release();player=null;routes.clear();model.switchTo(id)
+        live.disconnect();player?.release();player=null;routes.clear();model.switchTo(id)
         call="";chat="";tab="";archive=false;search="";home()
     }
     private fun accounts(){
@@ -861,6 +878,7 @@ class MainActivity : Activity() {
     }
     private fun settings(v:LinearLayout){
         val content=box()
+        content.addView(text("Сетевой режим · тестовый сервис"){live.start()})
         content.addView(text("Все действия Фотона"){panel{pages.home()}})
         if(screen=="profile"){
             content.addView(text("Оформление, видимость и QR"){panel{pages.profile()}})

@@ -1,0 +1,114 @@
+package ru.astronika.photon;
+
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import java.io.*;
+import java.util.*;
+import java.nio.file.*;
+import java.util.concurrent.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class CommunityServerTest {
+    @TempDir Path temp;
+    final String a=UUID.randomUUID().toString(),b=UUID.randomUUID().toString(),c=UUID.randomUUID().toString();
+    CommunityClient owner,friend,other;
+    CommunityServer server;
+    String space;
+    void start()throws Exception{
+        server=new CommunityServer(temp.resolve("server.db"),0,Map.of(a,"anna",b,"boris",c,"cat"));
+        owner=new CommunityClient(server.endpoint(),a);friend=new CommunityClient(server.endpoint(),b);other=new CommunityClient(server.endpoint(),c);
+    }
+    @BeforeEach void init()throws Exception{
+        start();space=owner.call("create","title","Фотон").getProperty("space");
+    }
+    @AfterEach void close()throws Exception{server.close();}
+    Properties as(CommunityClient client,String command,String... args)throws IOException{
+        var all=new ArrayList<>(List.of("space",space));all.addAll(List.of(args));
+        return client.call(command,all.toArray(String[]::new));
+    }
+    String invite()throws Exception{return as(owner,"invite").getProperty("invite");}
+    void join()throws Exception{as(friend,"join","invite",invite());}
+    void denied(CommunityClient client,String command,String... args){
+        assertTrue(assertThrows(IOException.class,()->as(client,command,args)).getMessage().contains("403"),command);
+    }
+    String send(CommunityClient client,String text)throws IOException{return as(client,"send","nonce",UUID.randomUUID().toString(),"text",text).getProperty("msg");}
+    @Test void authenticationPreviewConsumptionAndRevocation()throws Exception{
+        assertThrows(IOException.class,()->new CommunityClient(server.endpoint(),"x".repeat(36)).call("me"));
+        assertThrows(IOException.class,()->new CommunityClient("http://example.org/v1",a));
+        String token=invite();
+        assertNull(as(friend,"preview","invite",token).getProperty("space"));
+        denied(friend,"history");as(friend,"join","invite",token);denied(other,"join","invite",token);
+        String two=invite();as(owner,"revoke","invite",two);denied(other,"join","invite",two);
+        assertEquals("3",as(friend,"rooms").getProperty("count"));
+        assertEquals("0",as(other,"spaces").getProperty("count"));
+    }
+    @Test void concurrentSendDeduplicatesAndSurvivesRestart()throws Exception{
+        join();
+        try(var tasks=Executors.newFixedThreadPool(3)){
+            Set<String> ids=new HashSet<>();List<Future<String>> all=new ArrayList<>();
+            for(int i=0;i<6;i++)all.add(tasks.submit(()->as(friend,"send","nonce","unique","text","Привет").getProperty("msg")));
+            for(var f:all)ids.add(f.get());assertEquals(1,ids.size());
+        }
+        assertTrue(assertThrows(IOException.class,()->as(friend,"send","nonce","unique","text","другое")).getMessage().contains("409"));
+        server.close();start();
+        assertEquals("Привет",as(owner,"history").getProperty("0.body"));
+        assertEquals("1",as(owner,"history").getProperty("count"));
+    }
+    @Test void denyRoleOverridesAndNoSelfPromotion()throws Exception{
+        join();
+        String role=as(owner,"role","title","Редактор","rank","10").getProperty("role");
+        denied(friend,"assign","role",role,"target","boris");
+        denied(friend,"rule","subject","boris","scope","*","right","ROLES","decision","ALLOW");
+        denied(friend,"send","room","news","text","Запись","nonce","a");
+        as(owner,"assign","role",role,"target","boris");
+        as(owner,"rule","subject",role,"scope","*","right","PUBLISH","decision","ALLOW");
+        as(friend,"send","room","news","text","Запись","nonce","a");
+        as(owner,"rule","subject","boris","scope","news","right","PUBLISH","decision","DENY");
+        denied(friend,"send","room","news","text","Обход","nonce","b");
+        as(owner,"rule","subject","boris","scope","default","right","READ","decision","DENY");
+        assertEquals("0",as(friend,"rooms").getProperty("count"));
+        denied(friend,"history");denied(friend,"find","query","Запись");
+    }
+    @Test void threadsVotesPinsAndEdits()throws Exception{
+        join();String id=send(owner,"Пробный отчёт");
+        for(int i=0;i<2;i++)as(friend,"react","msg",id,"emoji","🔥","add","1");
+        assertEquals("1",as(owner,"votes","msg",id).getProperty("0.total"));
+        as(friend,"react","msg",id,"emoji","👍");
+        assertEquals("2",as(owner,"votes","msg",id).getProperty("count"));
+        as(friend,"react","msg",id,"emoji","🔥","add","0");
+        assertEquals("1",as(owner,"votes","msg",id).getProperty("count"));
+        denied(friend,"pin","msg",id);as(owner,"pin","msg",id);
+        assertEquals("1",as(friend,"pins").getProperty("count"));
+        assertEquals(id,as(friend,"find","query","ОТЧЕТ").getProperty("0.seq"));
+        as(friend,"send","thread",id,"reply",id,"nonce","answer","text","Ответ");
+        assertEquals("1",as(owner,"history").getProperty("0.replies"));
+        assertEquals("Ответ",as(owner,"history","thread",id).getProperty("0.body"));
+        denied(friend,"edit","msg",id,"text","Подмена");denied(friend,"delete","msg",id);
+        as(owner,"edit","msg",id,"text","Правка");
+        assertEquals("Правка",as(friend,"history").getProperty("0.body"));
+        as(friend,"save","msg",id);assertEquals("0",as(owner,"saved").getProperty("count"));
+        assertEquals("1",as(friend,"saved").getProperty("count"));
+        as(owner,"delete","msg",id);assertEquals("0",as(friend,"saved").getProperty("count"));
+        denied(friend,"votes","msg",id);
+    }
+    @Test void banRevokesAllReadsAndRequests()throws Exception{
+        join();String id=send(owner,"Сообщение");
+        as(owner,"ban","target","boris");
+        for(String verb:List.of("history","rooms","send","react","members","role","assign","rule","audit","invite","revoke","pins","saved","find","delete","edit","votes","pin","save","settings","transfer","lock","addRoom"))
+            denied(friend,verb,"msg",id);
+        denied(friend,"join","invite",invite());as(friend,"appeal","text","Ошибка");
+        assertEquals("Ошибка",as(owner,"appeals").getProperty("0.reason"));
+        as(owner,"unban","target","boris");denied(friend,"history");join();
+        assertEquals("1",as(friend,"history").getProperty("count"));
+    }
+    @Test void approvalRateLimitTimeoutAndLock()throws Exception{
+        as(owner,"settings","approval","1","slow","60","history","0");send(owner,"до входа");
+        join();denied(friend,"history");as(owner,"approve","target","boris");
+        assertEquals("0",as(friend,"history").getProperty("count"));
+        send(friend,"Раз");
+        assertTrue(assertThrows(IOException.class,()->send(friend,"Два")).getMessage().contains("429"));
+        as(owner,"timeout","target","boris","seconds","90");denied(friend,"send","text","Три","nonce","3");
+        as(owner,"lock");denied(owner,"send","text","Закрыто","nonce","4");
+        assertTrue(Integer.parseInt(as(owner,"audit").getProperty("count"))>4);
+    }
+}

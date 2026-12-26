@@ -2,3 +2,4 @@ pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal()
 rootProject.name='Photon'
 include 'core','desktop'
 if (providers.gradleProperty('mobile').isPresent()) include 'android'
+if (!providers.gradleProperty('mobile').isPresent()) include 'server'

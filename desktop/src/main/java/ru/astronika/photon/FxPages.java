@@ -18,12 +18,23 @@ final class FxPages implements Pages.Host {
     final Photon a;
     final Workspace w;
     final Pages pages;
+    final NetworkPages live;
     final Deque<Supplier<Pages.Page>> stack=new ArrayDeque<>();
     private final ScrollPane scroll;
     private Future<?> pending;
     private long serial;
     FxPages(Photon app){
         a=app;w=a.w;pages=new Pages(w,this);
+        live=new NetworkPages(this,a.work,Platform::runLater,page->{
+            stack.clear();show(()->page);
+        },done->{
+            Dialog<String> dialog=new Dialog<>();a.style(dialog);dialog.setTitle("Ключ тестового аккаунта");
+            PasswordField key=new PasswordField();key.setPromptText("Ключ текущего сеанса");
+            dialog.getDialogPane().setContent(a.col(a.dim("Ключ не записывается в профиль"),key));
+            dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK,ButtonType.CANCEL);
+            dialog.setResultConverter(b->b==ButtonType.OK?key.getText():null);
+            dialog.showAndWait().ifPresent(done);key.clear();
+        });
         scroll=a.scroll(new VBox());scroll.setPrefWidth(334);scroll.setMinWidth(264);
         scroll.getStyleClass().add("inspector");
     }
@@ -66,7 +77,7 @@ final class FxPages implements Pages.Host {
         }
         mount(box,pos);
     }
-    public void close(){stack.clear();serial++;if(pending!=null)pending.cancel(true);a.change();}
+    public void close(){live.disconnect();stack.clear();serial++;if(pending!=null)pending.cancel(true);a.change();}
     public void refresh(){double top=scroll.getVvalue();a.change();render(top);}
     public void open(String c,String m){stack.clear();a.go(c,m);}
     public void confirm(String q,Runnable yes){if(a.confirm(q,"Подтвердить"))yes.run();}

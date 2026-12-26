@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew :core:check :desktop:installDist :desktop:run -Psmoke
+          ./gradlew :core:check :server:check :desktop:installDist :desktop:run -Psmoke
           cp LUCIDE-LICENSE desktop/build/install/desktop/lib/
       - name: Package native launcher and runtime
         shell: pwsh

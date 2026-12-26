@@ -173,6 +173,7 @@ public final class Photon extends Application {
     }
     String current(){return w.get(server.isEmpty()?"current":"room."+server);}
     void open(String c){
+        panels.live.disconnect();
         if(!c.isEmpty()&&!w.d.visible(c))return;
         if(!historyMove&&!lastChat.isEmpty()&&!lastChat.equals(c)&&!lastChat.equals(prev.peek())){prev.push(lastChat);next.clear();}
         lastChat=c;
@@ -212,7 +213,7 @@ public final class Photon extends Application {
     }
     void resetAccount(){
         if(clip!=null){clip.close();clip=null;}
-        prev.clear();next.clear();lastChat="";tab=query=call="";archive=false;server="";panels.stack.clear();home();
+        panels.live.disconnect();prev.clear();next.clear();lastChat="";tab=query=call="";archive=false;server="";panels.stack.clear();home();
     }
     Button badge(String text,String tip,Runnable r){
         Button b=cls(btn(text.isEmpty()?"?":text.substring(0,1).toUpperCase(Locale.ROOT),r),"avatar");b.setPrefSize(40,40);b.setMinSize(40,40);b.setTooltip(new Tooltip(tip));return b;
@@ -554,6 +555,7 @@ public final class Photon extends Application {
     Node settings(){
         VBox v=col(row(icon("arrow_left","Назад",()->{page="";draw();}),title(page)));v.setPadding(new Insets(22));v.setSpacing(14);
         v.getChildren().add(item("menu","Все действия Фотона",()->panels.show(pages::home)));
+        v.getChildren().add(item("server","Сетевой режим · тестовый сервис",panels.live::start));
         if(page.equals("Профиль")){
             v.getChildren().add(item("user_round","Оформление, видимость и QR",()->panels.show(pages::profile)));
             for(String[] pair:new String[][]{{"name","Имя"},{"surname","Фамилия"},{"nickname","Ник"},{"status","Статус"},{"bio","О себе"}}){

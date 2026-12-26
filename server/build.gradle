@@ -1,0 +1,18 @@
+plugins { id 'application' }
+application {
+    mainClass='ru.astronika.photon.CommunityServer'
+    applicationDefaultJvmArgs=['--enable-native-access=ALL-UNNAMED']
+}
+def local=System.getenv('PHOTON_DEPS')
+dependencies {
+    implementation project(':core')
+    if(local){
+        runtimeOnly fileTree(dir:local,include:['*sqlite-jdbc*.jar','*slf4j*.jar'])
+        testImplementation fileTree(dir:local,include:['*junit-platform-console-standalone*.jar'])
+    }else{
+        runtimeOnly 'org.xerial:sqlite-jdbc:3.55.0.0'
+        runtimeOnly 'org.slf4j:slf4j-simple:2.0.18'
+        testImplementation 'org.junit.platform:junit-platform-console-standalone:6.1.1'
+    }
+}
+test { jvmArgs "--enable-native-access=ALL-UNNAMED"; useJUnitPlatform(); testLogging { events 'passed','failed' } }
