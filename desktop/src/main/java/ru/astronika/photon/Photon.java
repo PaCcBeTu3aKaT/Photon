@@ -311,7 +311,7 @@ public final class Photon extends Application {
     }
     HBox chatRow(String c){
         String last=w.last(c);
-        Label preview=dim(w.get("draft."+c).isEmpty()?w.title(last):"Черновик · "+w.get("draft."+c));preview.setMaxWidth(192);
+        Label preview=dim(w.get("draft."+c).isEmpty()?Markup.preview(w,w.title(last)):"Черновик · "+w.get("draft."+c));preview.setMaxWidth(192);
         String mark=w.flag("quiet."+c)?"":!w.get("mentions."+c).isEmpty()?"@  ":!w.get("unread."+c).isEmpty()?"●  ":"";
         VBox text=col(cls(label(mark+w.title(c)),"strong"),preview);text.setSpacing(4);text.setPrefWidth(198);
         HBox h=cls(row(badge(w.title(c),w.title(c),()->open(c)),text),"line");
@@ -485,7 +485,7 @@ public final class Photon extends Application {
         List<String> pins=w.pins(c);
         if(!pins.isEmpty()&&!w.flag("noPins."+c)){
             int idx=(int)(w.number("pinIndex."+c)%pins.size());String pin=pins.get(idx);
-            Button text=btn(Discussions.excerpt(w.title(pin)),()->jump(pin));text.setMinWidth(0);
+            Button text=btn(Discussions.excerpt(Markup.preview(w,w.title(pin))),()->jump(pin));text.setMinWidth(0);
             area.getChildren().add(row(icon("pin","Все закрепления",()->panels.show(()->pages.pins(c))),text,gap(),
                 btn("‹",()->{w.set("pinIndex."+c,""+Math.floorMod(idx-1,pins.size()));change();}),dim((idx+1)+" / "+pins.size()),
                 btn("›",()->{w.set("pinIndex."+c,""+(idx+1));change();}),icon("x","Скрыть",()->{w.toggle("noPins."+c);change();})));
@@ -569,7 +569,7 @@ public final class Photon extends Application {
             for(String r:w.list("roles."+server))v.getChildren().add(option(w.title(r)+" · разрешить публикации","publish."+r));
             v.getChildren().add(item("plus","Добавить роль",()->ask("Роль","",n->w.create("roles."+server,n))));
         }else{
-            v.getChildren().add(title("Запись"));
+            v.getChildren().add(option("Системные эмодзи","systemEmoji"));v.getChildren().add(title("Запись"));
             ComboBox<String> source=new ComboBox<>();source.getItems().add("Системный микрофон");
             for(var mixer:javax.sound.sampled.AudioSystem.getMixerInfo())if(javax.sound.sampled.AudioSystem.getMixer(mixer).getTargetLineInfo().length>0)source.getItems().add(mixer.getName());
             source.setValue(w.value("voiceDevice","Системный микрофон"));source.setOnAction(e->{w.set("voiceDevice",source.getValue());save();});

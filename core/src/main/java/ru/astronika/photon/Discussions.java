@@ -51,7 +51,7 @@ public final class Discussions {
         if(!id.isEmpty())return id;
         String c=w.get("origin."+m);
         boolean post=w.get("type."+c).equals("Канал");
-        id=topic(c,(post?"Комментарии":"Ветка")+" · "+excerpt(w.title(m)),post?"Комментарии":"Ветка");
+        id=topic(c,(post?"Комментарии":"Ветка")+" · "+excerpt(Markup.preview(w,w.title(m))),post?"Комментарии":"Ветка");
         w.set("thread."+m,id);w.set("post."+id,m);
         return id;
     }
@@ -61,13 +61,13 @@ public final class Discussions {
     public void reply(String c,String m,String quote){
         if(!w.get("origin."+m).equals(c)||!accessible(m)||!w.title(m).contains(quote))
             throw new IllegalArgumentException("Проверьте источник цитаты");
-        w.set("reply."+c,m);w.set("quote."+c,quote.isEmpty()?excerpt(w.title(m)):quote);
+        w.set("reply."+c,m);w.set("quote."+c,quote.isEmpty()?excerpt(Markup.preview(w,w.title(m))):quote);
     }
     public String quote(String m){
         String src=w.get("reply."+m);
         if(!accessible(src))return "Сообщение удалено или недоступно";
         String q=w.get("quote."+m);
-        return (q.isEmpty()?excerpt(w.title(src)):q)+(w.flag("edited."+src)?" · изменено":"");
+        return (q.isEmpty()?excerpt(Markup.preview(w,w.title(src))):q)+(w.flag("edited."+src)?" · изменено":"");
     }
     public void edit(String m,String value){
         if(!accessible(m)||!w.get("author."+m).equals("Я")||value.trim().isEmpty())throw new IllegalArgumentException("Нельзя изменить сообщение");

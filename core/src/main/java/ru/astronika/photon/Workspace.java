@@ -124,7 +124,7 @@ public final class Workspace {
         String policy=get("reactionPolicy."+d.root(get("origin."+msg)));
         if(added&&(policy.equals("Отключены")||policy.equals("Unicode")&&Emoji.custom(key)||policy.equals("Быстрые")&&!quick().contains(key)))
             throw new IllegalArgumentException("Реакция не разрешена правилами");
-        if(added){first("recentEmoji",key,40);set("freq."+key,""+(number("freq."+key)+1));}
+        if(added)Emoji.used(this,key);
         String k="actors."+msg+"."+key;
         if(key.equals("❤️")&&flag("heart."+msg)){
             add(k,"Я");set("heart."+msg,"");

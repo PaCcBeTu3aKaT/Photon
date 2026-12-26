@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.*
 import android.widget.*
 import android.text.*
+import android.text.style.*
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
@@ -475,7 +476,7 @@ class MainActivity : ComponentActivity() {
                     r.addView(text(model.title(c).take(1)).apply{gravity=Gravity.CENTER;background=shape(accent,24)},dp(40),dp(40))
                     r.fill(box().apply{
                         addView(text(model.title(c),16).apply{maxLines=1;setPadding(dp(9),dp(4),0,0)})
-                        addView(text(model.title(model.last(c)),13).apply{setTextColor(dim);maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(9),dp(3),0,dp(6))})
+                        addView(text(Markup.preview(model,model.title(model.last(c))),13).apply{setTextColor(dim);maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(9),dp(3),0,dp(6))})
                     })
                     r.setOnClickListener{open(c)}
                     r.setOnLongClickListener{
@@ -595,20 +596,39 @@ class MainActivity : ComponentActivity() {
         val searchBox=input("Найти эмодзи")
         val grid=GridLayout(this).apply{columnCount=6}
         val groups=box(true)
-        var group="Все";var page=0
+        var group=model.value("emojiGroup","Все");var page=model.number("emojiPage").toInt()
         val nav=box(true)
         fun refresh(){
             grid.removeAllViews();nav.removeAllViews()
             val results=Emoji.find(model,group,searchBox.text.toString())
+            page=page.coerceIn(0,((results.size-1)/36).coerceAtLeast(0))
+            if(searchBox.text.isEmpty()){model.set("emojiGroup",group);model.set("emojiPage",page.toString())}
             for(key in results.drop(page*36).take(36)){
                 val b=reactionIcon(key)
                 if(model.actors(id,key).contains("Я"))b.background=shape(accent,5)
-                b.setOnClickListener{
-                    if(insert==null)react(id,key) else if(!Emoji.custom(key))insert.text.insert(insert.selectionStart.coerceAtLeast(0),key)
-                    else toast("Пользовательские эмодзи доступны в реакциях")
+                fun applyKey(chosen:String){
+                    if(insert==null)react(id,chosen) else{
+                        Emoji.used(model,chosen)
+                        insert.text.insert(insert.selectionStart.coerceAtLeast(0),Emoji.code(model,chosen))
+                    }
                     refresh()
                 }
-                b.setOnLongClickListener{model.favorite(key);save();toast("Добавлено в быстрые реакции");true}
+                b.setOnClickListener{applyKey(if(insert==null)key else Emoji.preferred(model,key))}
+                b.contentDescription=Emoji.label(model,key)
+                b.setOnLongClickListener{
+                    val variants=Emoji.variants(key)
+                    val names=listOf("В быстрые реакции",if(key in model.list("likedEmoji"))"Убрать из любимых" else "В любимые","Копировать")+variants
+                    AlertDialog.Builder(this).setTitle(Emoji.label(model,key)).setItems(names.toTypedArray()){_,n->
+                        when(n){
+                            0->model.favorite(key)
+                            1->model.flip("likedEmoji",key)
+                            2->copy(Emoji.code(model,key))
+                            else->applyKey(variants[n-3])
+                        }
+                        save();refresh()
+                    }.show()
+                    true
+                }
                 grid.addView(b,GridLayout.LayoutParams().apply{width=0;height=dp(44);columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)})
             }
             nav.addView(text("‹",22){if(page>0){page--;refresh()}})
@@ -620,7 +640,7 @@ class MainActivity : ComponentActivity() {
         body.addView(grid);body.addView(nav);searchBox.watch{page=0;refresh()};refresh()
         AlertDialog.Builder(this).setView(ScrollView(this).apply{addView(body)})
             .setPositiveButton("Готово",null).setNeutralButton("Добавить свой"){_,_->
-                importMessage=id
+                importMessage=id;importAccount=model.account()
                 val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{
                     type="image/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)
                     putExtra(android.content.Intent.EXTRA_MIME_TYPES,arrayOf("image/png","image/gif"))
@@ -653,7 +673,7 @@ class MainActivity : ComponentActivity() {
             }
             if(requestCode==63||requestCode==64){receiveFile(target,requestCode);return}
         }
-        if(requestCode!=53||resultCode!=RESULT_OK||!::model.isInitialized||model.get("origin.$importMessage")=="")return
+        if(requestCode!=53||resultCode!=RESULT_OK||!::model.isInitialized||importAccount!=model.account()||importMessage!=""&&!model.d.accessible(importMessage))return
         val uri=data?.data?:return
         try{
             val bytes=contentResolver.openInputStream(uri)!!.use { src->
@@ -670,7 +690,7 @@ class MainActivity : ComponentActivity() {
             require(opts.outWidth in 1..512 && opts.outHeight in 1..512 && opts.outMimeType in listOf("image/png","image/gif"))
             val key=model.customEmoji("Эмодзи "+(model.list("custom").size+1))
             try{java.io.File(filesDir,key).writeBytes(bytes)}catch(e:Exception){model.remove("custom",key);throw e}
-            model.favorite(key);react(importMessage,key)
+            model.favorite(key);if(importMessage!="")react(importMessage,key) else {save();toast("Добавлено в «Мои»")}
         }catch(e:Exception){toast("Нужен PNG или GIF до 512 КБ и 512 × 512")}
     }
     private fun messageMenu(i:String,own:Boolean){
@@ -724,13 +744,61 @@ class MainActivity : ComponentActivity() {
             p.setOnPreparedListener{it.playbackParams=it.playbackParams.setSpeed(model.value("speed","1").toFloat());it.start()};p.prepareAsync()
         }catch(e:Exception){player?.release();player=null;toast("Запись недоступна")}
     }
+    private fun formatted(id:String):TextView{
+        val value=SpannableStringBuilder()
+        val view=text("",16)
+        var clickable=false
+        for(run in Markup.parse(model,model.title(id))){
+            val start=value.length
+            val body=run.text
+            value.append(when(run.style){
+                Markup.Style.EMOJI->"￼"
+                Markup.Style.SPOILER->"••••••"
+                else->body
+            })
+            val style:Any=when(run.style){
+                Markup.Style.BOLD,Markup.Style.HEADING->StyleSpan(android.graphics.Typeface.BOLD)
+                Markup.Style.ITALIC->StyleSpan(android.graphics.Typeface.ITALIC)
+                Markup.Style.CODE->TypefaceSpan("monospace")
+                Markup.Style.QUOTE->ForegroundColorSpan(dim)
+                Markup.Style.STRIKE->StrikethroughSpan()
+                Markup.Style.EMOJI->{
+                    val image=android.graphics.drawable.Drawable.createFromPath(java.io.File(filesDir,body).path)
+                    if(image==null){value.replace(start,value.length,"[эмодзи]");continue}
+                    image.setBounds(0,0,dp(22),dp(22))
+                    ImageSpan(image,ImageSpan.ALIGN_BASELINE)
+                }
+                Markup.Style.SPOILER,Markup.Style.LINK->{
+                    clickable=true
+                    object:ClickableSpan(){
+                        override fun onClick(widget:View){
+                            if(run.style==Markup.Style.SPOILER){
+                                AlertDialog.Builder(this@MainActivity).setTitle("Спойлер").setMessage(body).show()
+                            }else confirm("Открыть в браузере?\n$body"){
+                                runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(body)))}.onFailure{toast("Не удалось открыть ссылку")}
+                            }
+                        }
+                    }
+                }
+                else->continue
+            }
+            if(value.length>start)value.setSpan(style,start,value.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        view.text=value
+        if(clickable){
+            view.setLinkTextColor(ink)
+            view.movementMethod=android.text.method.LinkMovementMethod.getInstance()
+            view.setOnLongClickListener{messageMenu(id,model.get("author.$id")=="Я");true}
+        }
+        return view
+    }
     private fun messages(v:LinearLayout){
         if(model.flag("wall.$chat"))v.background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(bg,accent))
         if(filter!="")v.addView(text("×   Поиск · $filter",14){filter="";draw()})
         if(chat=="saved")tabs(v,"tags",tag){tag=it}
         val pins=model.pins(chat)
         val pinned=if(model.flag("noPins.$chat"))"" else pins.firstOrNull().orEmpty()
-        if(pinned!="")v.addView(text("Закреплено ("+pins.size+") · "+model.title(pinned),14){panel{pages.pins(chat)}}.apply{maxLines=1})
+        if(pinned!="")v.addView(text("Закреплено ("+pins.size+") · "+Markup.preview(model,model.title(pinned)),14){panel{pages.pins(chat)}}.apply{maxLines=1})
         if(selecting){
             val actions=box(true)
             actions.addView(text("Действия · "+chosen.size){panel{pages.selection(chosen.toList())}})
@@ -794,7 +862,7 @@ class MainActivity : ComponentActivity() {
             }
             val audio=model.get("audio.$i")
             if(audio!="")line.addView(icon(R.drawable.ic_plus,"Воспроизвести или остановить"){play(audio)}.apply{glyph("play")})
-            val message=text(model.title(i),16).apply{setPadding(dp(10),dp(7),dp(5),dp(7))}
+            val message=formatted(i).apply{setPadding(dp(10),dp(7),dp(5),dp(7))}
             line.addView(message,LinearLayout.LayoutParams(-2,-2,1f))
             line.addView(text(model.time(i,"HH:mm")+(if(model.flag("edited.$i"))" изм." else ""),11).apply{setTextColor(dim);setPadding(dp(3),dp(6),dp(8),dp(6))})
             card.addView(line)
@@ -802,7 +870,8 @@ class MainActivity : ComponentActivity() {
             if(thread!=""||model.get("type."+model.get("origin.$i"))=="Канал")card.addView(text("Комментарии · "+model.list("history.$thread").size,13){guarded{toMessage(model.d.thread(i),"")}})
             val keys=model.reactions(i)
             val all=i in expandedReactions
-            for(part in (if(all)keys else keys.take(6)).chunked(3)){
+            val visibleKeys=if(all)keys else keys.take(6)
+            for(part in visibleKeys.chunked(3)){
                 val row=box(true)
                 for(key in part){
                     val actors=model.actors(i,key)
@@ -813,6 +882,7 @@ class MainActivity : ComponentActivity() {
                     b.setOnLongClickListener{toast(actors.joinToString());true}
                     row.addView(b,LinearLayout.LayoutParams(-2,-2).apply{setMargins(dp(4),0,0,dp(4))})
                 }
+                if(part.lastOrNull()==visibleKeys.lastOrNull())row.addView(text("+",17){chooseEmoji(i)})
                 card.addView(row)
             }
             if(keys.size>6)card.addView(text(if(all)"Свернуть" else "Ещё ${keys.size-6}",13){

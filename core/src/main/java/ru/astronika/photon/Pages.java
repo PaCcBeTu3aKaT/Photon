@@ -57,7 +57,7 @@ public class Pages {
             return choose.add("В конец",()->change(()->{w.remove(list,id);w.add(list,id);}));
         });
     }
-    String summary(String m){return w.time(m,"dd.MM HH:mm")+"   "+w.get("author."+m)+"   "+Discussions.excerpt(w.title(m));}
+    String summary(String m){return w.time(m,"dd.MM HH:mm")+"   "+w.get("author."+m)+"   "+Discussions.excerpt(Markup.preview(w,w.title(m)));}
     Page list(String title,List<String> items,Consumer<String> select){
         Page p=page(title);for(String id:items)p.add(w.title(id),()->select.accept(id));return p;
     }
@@ -70,6 +70,7 @@ public class Pages {
         sub(p,"Профиль",this::profile);
         sub(p,"Сохранённые запросы",()->list("Запросы",w.list("queries"),id->ui.search(w.get("scope."+id),w.title(id))));
         toggle(p,"Скрыть входящие на панели","hideInbox");
+        options(p,"Тон кожи · 0 по умолчанию","tone","0","1","2","3","4","5");
         toggle(p,"Сначала популярные реакции","popular");
         toggle(p,"Отправлять по Ctrl + Enter","ctrlEnter");
         options(p,"Скорость голоса","speed","1","1.25","1.5","2","0.5","0.75");

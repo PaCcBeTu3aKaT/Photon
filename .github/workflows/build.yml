@@ -107,6 +107,8 @@ jobs:
           unzip -p "$apk" emoji.tsv > "$RUNNER_TEMP/emoji.tsv"
           cmp core/src/main/resources/icons.png "$RUNNER_TEMP/icons.png"
           cmp core/src/main/resources/emoji.tsv "$RUNNER_TEMP/emoji.tsv"
+          unzip -p "$apk" emoji-ru.tsv.gz > "$RUNNER_TEMP/emoji-ru.tsv.gz"
+          cmp core/src/main/resources/emoji-ru.tsv.gz "$RUNNER_TEMP/emoji-ru.tsv.gz"
           rm -f "$key"
       - uses: actions/upload-artifact@v4
         with:

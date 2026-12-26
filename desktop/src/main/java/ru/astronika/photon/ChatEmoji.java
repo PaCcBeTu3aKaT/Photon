@@ -14,14 +14,16 @@ final class ChatEmoji {
     private final Photon app;
     private final Workspace w;
     private final Image atlas=new Image(getClass().getResourceAsStream("/emoji.png"));
-    private final Map<String, Image> custom=new HashMap<>();
+    private final Map<String, Image> custom=new LinkedHashMap<>(64,.75f,true){
+        protected boolean removeEldestEntry(Map.Entry<String,Image> e){return size()>96;}
+    };
 
     ChatEmoji(Photon app){this.app=app;w=app.w;}
 
     Node picture(String key,int size){
         ImageView v;
         if(Emoji.custom(key)){
-            Image image=custom.computeIfAbsent(key,k->new Image(app.media.resolve(k).toUri().toString(),48,48,true,true));
+            Image image=custom.computeIfAbsent(key,k->new Image(app.media.resolve(k).toUri().toString(),48,48,true,true,true));
             if(image.isError())return app.label("?");
             v=new ImageView(image);
         }else{
@@ -35,20 +37,41 @@ final class ChatEmoji {
     }
     private static final java.util.regex.Pattern CLUSTER=java.util.regex.Pattern.compile("\\X");
     Region text(String value){
-        var matches=CLUSTER.matcher(value);
-        int start=0;
         var flow=new javafx.scene.text.TextFlow();
-        while(matches.find()){
-            String key=matches.group();
-            if(Emoji.index(key)<0)continue;
-            if(matches.start()>start)flow.getChildren().add(new javafx.scene.text.Text(value.substring(start,matches.start())));
-            flow.getChildren().add(picture(key,w.flag("large")?20:18));
-            start=matches.end();
+        for(Markup.Run run:Markup.parse(w,value)){
+            if(run.style==Markup.Style.EMOJI){flow.getChildren().add(picture(run.text,20));continue;}
+            if(run.style==Markup.Style.PLAIN){
+                var matches=CLUSTER.matcher(run.text);int start=0;
+                while(matches.find()){
+                    String key=matches.group();
+                    if(Emoji.index(key)<0||w.flag("systemEmoji"))continue;
+                    if(matches.start()>start)flow.getChildren().add(new javafx.scene.text.Text(run.text.substring(start,matches.start())));
+                    flow.getChildren().add(picture(key,w.flag("large")?20:18));
+                    start=matches.end();
+                }
+                if(start<run.text.length())flow.getChildren().add(new javafx.scene.text.Text(run.text.substring(start)));
+                continue;
+            }
+            var part=new javafx.scene.text.Text(run.text);
+            switch(run.style){
+                case HEADING -> part.setStyle("-fx-font-weight:bold;-fx-font-size:1.2em;");
+                case BOLD -> part.setStyle("-fx-font-weight:bold;");
+                case ITALIC -> part.setStyle("-fx-font-style:italic;");
+                case STRIKE -> part.setStrikethrough(true);
+                case CODE -> part.setStyle("-fx-font-family:monospace;");
+                case QUOTE -> part.setStyle("-fx-fill:-signal;");
+                case SPOILER -> {
+                    part.setText("••••••");part.setCursor(Cursor.HAND);
+                    part.setOnMouseClicked(e->part.setText(part.getText().equals("••••••")?run.text:"••••••"));
+                }
+                case LINK -> {
+                    part.setUnderline(true);part.setCursor(Cursor.HAND);
+                    part.setOnMouseClicked(e->{if(app.confirm("Открыть в браузере?\n"+run.text,"Открыть"))app.getHostServices().showDocument(run.text);});
+                }
+                default -> {}
+            }
+            flow.getChildren().add(part);
         }
-        if(start==0){
-            Label plain=app.label(value);plain.setWrapText(true);return plain;
-        }
-        if(start<value.length())flow.getChildren().add(new javafx.scene.text.Text(value.substring(start)));
         return app.cls(flow,"emoji-text");
     }
     Button tile(String key,Runnable action){
@@ -90,6 +113,7 @@ final class ChatEmoji {
             b.setOnContextMenuRequested(e->{e.consume();app.info("Реакции",names);});
             row.getChildren().add(b);
         }
+        if(row!=null)row.getChildren().add(app.cls(app.btn("+",()->pick(msg)),"reaction"));
         if(keys.size()>6)rows.getChildren().add(app.cls(app.btn(expanded?"Свернуть":"Ещё "+(keys.size()-6),()->{
             if(expanded)app.expanded.remove(msg);else app.expanded.add(msg);
             app.history.refresh();
@@ -101,28 +125,50 @@ final class ChatEmoji {
         dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
         TextField search=new TextField();search.setPromptText("Поиск по названию или эмодзи");
         ComboBox<String> group=new ComboBox<>();group.getItems().addAll(Emoji.categories);
-        if(msg==null)group.getItems().remove("Мои");
-        group.setValue("Все");
+        group.setValue(w.value("emojiGroup","Все"));
         GridPane grid=new GridPane();grid.setVgap(2);grid.setHgap(2);
-        int[] page={0};
+        int[] page={(int)w.number("emojiPage")};
         Label position=app.dim("");
         Button back=app.btn("‹",()->{}),next=app.btn("›",()->{});
         Button add=app.btn("Добавить свой",()->{});
         Runnable refresh=()->{
             List<String> list=Emoji.find(w,group.getValue(),search.getText());
-            if(msg==null)list.removeIf(Emoji::custom);
+            page[0]=Math.max(0,Math.min(page[0],(list.size()-1)/80));
+            if(search.getText().isEmpty()){w.set("emojiGroup",group.getValue());w.set("emojiPage",""+page[0]);}
             grid.getChildren().clear();
             int start=page[0]*80;
             for(int i=start;i<Math.min(start+80,list.size());i++){
                 String key=list.get(i);
                 Button b=tile(key,()->{
-                    if(msg==null){app.field.insertText(app.field.getCaretPosition(),key);dialog.close();}
+                    if(msg==null){
+                        String chosen=Emoji.preferred(w,key);Emoji.used(w,chosen);
+                        app.field.replaceSelection(Emoji.code(w,chosen));dialog.close();app.save();
+                    }
                     else toggle(msg,key);
                 });
                 if(msg!=null&&w.actors(msg,key).contains("Я"))app.cls(b,"mineReaction");
                 if(msg!=null)b.setOnAction(e->{toggle(msg,key);b.getStyleClass().remove("mineReaction");
                     if(w.actors(msg,key).contains("Я"))app.cls(b,"mineReaction");});
-                b.setOnContextMenuRequested(e->{w.favorite(key);app.save();position.setText("В быстрых реакциях");e.consume();});
+                b.setOnContextMenuRequested(e->{
+                    ContextMenu menu=new ContextMenu();
+                    Map<String,Runnable> choices=new LinkedHashMap<>();
+                    choices.put("В быстрые реакции",()->w.favorite(key));
+                    choices.put(w.list("likedEmoji").contains(key)?"Убрать из любимых":"В любимые",()->w.flip("likedEmoji",key));
+                    choices.put("Копировать",()->app.copy(Emoji.code(w,key)));
+                    for(String variant:Emoji.variants(key))if(!variant.equals(key)){
+                        MenuItem m=new MenuItem("",picture(variant,23));
+                        m.setOnAction(ev->{
+                            if(msg==null){app.field.replaceSelection(variant);Emoji.used(w,variant);dialog.close();}
+                            else toggle(msg,variant);
+                            app.save();
+                        });
+                        menu.getItems().add(m);
+                    }
+                    choices.forEach((name,action)->{
+                        MenuItem m=new MenuItem(name);m.setOnAction(ev->{action.run();app.save();position.setText(name);});menu.getItems().add(m);
+                    });
+                    menu.show(b,e.getScreenX(),e.getScreenY());e.consume();
+                });
                 grid.add(b,i%10,(i-start)/10);
             }
             position.setText(list.isEmpty()?"Ничего не найдено":(page[0]+1)+" / "+((list.size()+79)/80));
@@ -133,8 +179,8 @@ final class ChatEmoji {
         back.setOnAction(e->{page[0]--;refresh.run();});next.setOnAction(e->{page[0]++;refresh.run();});
         add.setOnAction(e->{importEmoji(group);search.clear();page[0]=0;refresh.run();});
         grid.setMinSize(356,286);
-        VBox body=app.col(search,app.row(group,app.gap(),add),grid,app.row(back,position,app.gap(),next),app.dim("ПКМ по эмодзи добавляет его в быстрые реакции"));
-        add.setVisible(msg!=null);add.setManaged(msg!=null);
+        VBox body=app.col(search,app.row(group,app.gap(),add),grid,app.row(back,position,app.gap(),next),app.dim("ПКМ · быстрые, любимые и варианты тона"));
+        
         if(msg==null)body.getChildren().add(0,app.row(app.title("Эмодзи"),app.btn("Стикеры",()->{dialog.close();app.attachments.library(app.current(),"Стикеры");}),app.btn("GIF",()->{dialog.close();app.attachments.library(app.current(),"GIF");})));
         refresh.run();dialog.getDialogPane().setContent(body);dialog.showAndWait();
     }
