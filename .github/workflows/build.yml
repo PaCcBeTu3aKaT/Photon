@@ -61,7 +61,7 @@ jobs:
               lipo $binary -verify_arch $arch
               if ($LASTEXITCODE -ne 0) { throw "Unexpected architecture for $binary" }
             }
-            python3 -c "import pathlib,plistlib; p=pathlib.Path('out/Photon.app/Contents/Info.plist'); d=plistlib.loads(p.read_bytes()); d['NSMicrophoneUsageDescription']='Фотон использует микрофон для записи голосовых сообщений.'; p.write_bytes(plistlib.dumps(d))"
+            python3 -c "import pathlib,plistlib; p=pathlib.Path('out/Photon.app/Contents/Info.plist'); d=plistlib.loads(p.read_bytes()); d['NSCameraUsageDescription']='Фотон использует камеру для записи кружков.'; d['NSMicrophoneUsageDescription']='Фотон использует микрофон для записи голосовых сообщений.'; p.write_bytes(plistlib.dumps(d))"
             if ($LASTEXITCODE -ne 0) { throw "Cannot update microphone usage description" }
             plutil -lint out/Photon.app/Contents/Info.plist
             if ($LASTEXITCODE -ne 0) { throw "Invalid Info.plist" }
@@ -146,7 +146,7 @@ jobs:
           - macOS — arm64 для Apple Silicon или x64 для Intel. Приложение с локальной подписью, без нотариального заверения Apple.
           - Android 8+ — тестовый APK с временной подписью. Обновление поверх другой сборки может быть невозможно. Удаление приложения стирает его локальные данные.
           - Linux x64 — запустите Photon/bin/Photon.
-          В настольные архивы входит Java. Обновлены окно чата, панель информации и реакции. Голосовые сохраняются локально. Кружочки пока демонстрируют управление без камеры.
+          В настольные архивы входит Java. Обновлены окно чата, панель информации и реакции. Голосовые сохраняются локально. Для записи кружков на ПК нужен FFmpeg в PATH.
           NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release already exists. Preserving published files."

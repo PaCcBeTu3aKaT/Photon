@@ -914,7 +914,7 @@ class MainActivity : ComponentActivity() {
         v.addView(composer)
     }
     private fun discardPrompt(){confirm("Удалить запись?"){player?.release();player=null;recorder.discard()}}
-    override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
+    override fun onRequestPermissionsResult(code:Int,permissions:Array<String>,results:IntArray){
         super.onRequestPermissionsResult(code,permissions,results)
         if(code==46)toast(if(results.isNotEmpty()&&results.all{it==0})"Удерживайте камеру для записи" else "Нет доступа к камере или микрофону")
         if(code==45)toast(if(results.firstOrNull()==0)"Удерживайте микрофон для записи" else "Нет доступа к микрофону")

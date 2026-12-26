@@ -13,8 +13,8 @@ def fx=System.getenv('PHOTON_FX')
 def local=System.getenv('PHOTON_DEPS')
 dependencies {
     implementation project(':core')
-    if(fx) implementation fileTree(dir:fx,include:['javafx.base.jar','javafx.controls.jar','javafx.graphics.jar','javafx.swing.jar'])
-    else ['base','graphics','controls','swing'].each { implementation "org.openjfx:javafx-${it}:${fxVersion}:${os}" }
+    if(fx) implementation fileTree(dir:fx,include:['javafx.base.jar','javafx.controls.jar','javafx.graphics.jar','javafx.swing.jar','javafx.media.jar'])
+    else ['base','graphics','controls','swing','media'].each { implementation "org.openjfx:javafx-${it}:${fxVersion}:${os}" }
     if(local) implementation fileTree(dir:local,include:['*sqlite-jdbc*.jar','*slf4j*.jar'])
     else {
         implementation 'org.xerial:sqlite-jdbc:3.55.0.0'
@@ -28,4 +28,9 @@ tasks.withType(JavaExec).configureEach {
         if (!intelMac) jvmArgs '-Dglass.platform=Headless'
         jvmArgs '-Dprism.order=sw','-Dphoton.smoke=true'
     }
+}
+tasks.register('checkEncoder', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass='ru.astronika.photon.EncoderCheck'
 }

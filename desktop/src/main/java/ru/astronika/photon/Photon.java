@@ -387,7 +387,7 @@ public final class Photon extends Application {
         meta.setMinWidth(Region.USE_PREF_SIZE);meta.setTooltip(new Tooltip(w.time(i,"dd.MM.yyyy HH:mm")));
         HBox line=row(t,meta);line.setAlignment(Pos.BOTTOM_LEFT);
         if(!w.get("audio."+i).isEmpty())line.getChildren().add(0,icon("play","Воспроизвести / остановить",()->Voice.play(this,w.get("audio."+i))));
-        if(w.flag("circle."+i))line.getChildren().add(0,symbol("video",20));
+        if(!w.get("video."+i).isEmpty())line.getChildren().add(0,icon("video","Смотреть кружок",()->Player.open(this,w.get("video."+i),true)));
         if(w.title(i).length()>70){line.getChildren().remove(meta);box.getChildren().addAll(line,meta);}else box.getChildren().add(line);
         String thread=w.get("thread."+i);
         if(!thread.isEmpty()||w.get("type."+w.get("origin."+i)).equals("Канал"))
@@ -569,6 +569,15 @@ public final class Photon extends Application {
             for(String r:w.list("roles."+server))v.getChildren().add(option(w.title(r)+" · разрешить публикации","publish."+r));
             v.getChildren().add(item("plus","Добавить роль",()->ask("Роль","",n->w.create("roles."+server,n))));
         }else{
+            v.getChildren().add(title("Запись"));
+            ComboBox<String> source=new ComboBox<>();source.getItems().add("Системный микрофон");
+            for(var mixer:javax.sound.sampled.AudioSystem.getMixerInfo())if(javax.sound.sampled.AudioSystem.getMixer(mixer).getTargetLineInfo().length>0)source.getItems().add(mixer.getName());
+            source.setValue(w.value("voiceDevice","Системный микрофон"));source.setOnAction(e->{w.set("voiceDevice",source.getValue());save();});
+            v.getChildren().addAll(source,dim("Для кружков нужен FFmpeg в PATH"),option("Видео без звука","silentVideo"));
+            for(String key:new String[]{"cameraDevice","movieMic"}){
+                TextField device=new TextField(w.get(key));device.setPromptText(key.equals("cameraDevice")?"Камера · имя DirectShow, индекс macOS или /dev/video0":"Микрофон для видео · имя или индекс");
+                device.textProperty().addListener((o,old,value)->{w.set(key,value);delay.playFromStart();});v.getChildren().add(device);
+            }
             for(String key:new String[]{"railMode","navMode"}){
                 ComboBox<String> mode=new ComboBox<>();mode.getItems().addAll("Всегда","Компактно","Авто");mode.setValue(w.value(key,"Всегда"));mode.setOnAction(e->{w.set(key,mode.getValue());change();});
                 v.getChildren().add(row(label(key.equals("railMode")?"Панель разделов":"Список чатов"),mode));
@@ -585,7 +594,7 @@ public final class Photon extends Application {
             int n=0;
             for(String screen:new String[]{"chat","profile","server","saved","settings","light","record"}){
                 if(screen.equals("profile")){w.toggle("phosphor");draw();details(current());}
-                if(screen.equals("record")){w.toggle("videoMode");draw();voice.begin();}
+                if(screen.equals("record")){w.toggle("videoMode");draw();}
                 if(screen.equals("server"))enter(w.list("servers").get(0));
                 if(screen.equals("saved")){home();open("saved");}
                 if(screen.equals("settings")){page="Настройки";draw();}

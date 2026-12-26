@@ -21,7 +21,11 @@ final class Voice {
     private final StackPane slot=new StackPane();
     private final HBox compose;
     private boolean pressed,locked,video;
-    private long started;
+    private long started,pausedAt;
+    private Camera camera;
+    private boolean ready,finishing,live;
+    private final Button preview=new Button("Просмотр"),pause=new Button("Пауза");
+    private Button send;
     private TargetDataLine line;
     private Path file;
     private Thread writer;
@@ -31,7 +35,13 @@ final class Voice {
         video=w.flag("videoMode");
         hold.setOnFinished(e->{if(pressed)begin();});
         clock.getKeyFrames().add(new KeyFrame(Duration.millis(250),e->{
-            timer.setText(duration());
+            if(camera!=null&&!finishing){
+                if(!camera.process.isAlive()||!live&&seconds()>10){
+                    discard();app.info("Камера","Камера не запустилась. Проверьте устройства и поддержку H.264 в FFmpeg.");return;
+                }
+                if(camera.paint()&&!live){live=true;started=System.nanoTime();send.setDisable(false);preview.setDisable(false);}
+            }
+            timer.setText(video&&!live?"Подключение…":duration());
             if(error!=null){discard();app.info("Запись",error.getMessage());}
         }));
         clock.setCycleCount(Animation.INDEFINITE);
@@ -45,7 +55,7 @@ final class Voice {
             pressed=false;hold.stop();
             slot.getChildren().setAll(app.icon("send","Отправить",()->app.field.fireEvent(new javafx.event.ActionEvent())));return;
         }
-        Button b=app.icon(video?"video":"mic",(video?"Кружок · макет":"Голосовое")+" · нажмите для смены, удерживайте для записи",()->{
+        Button b=app.icon(video?"video":"mic",(video?"Кружок":"Голосовое")+" · нажмите для смены, удерживайте для записи",()->{
             if(!locked){video=!video;w.toggle("videoMode");app.save();update();}
         });
         b.addEventFilter(MouseEvent.MOUSE_PRESSED,e->{if(e.getButton()==MouseButton.PRIMARY){pressed=true;hold.playFromStart();}});
@@ -55,16 +65,25 @@ final class Voice {
         b.addEventFilter(KeyEvent.KEY_RELEASED,e->{pressed=false;hold.stop();});
         slot.getChildren().setAll(b);
     }
-    private long seconds(){return (System.nanoTime()-started)/1_000_000_000L;}
+    private long seconds(){return ((pausedAt==0?System.nanoTime():pausedAt)-started)/1_000_000_000L;}
     private String duration(){return "%02d:%02d".formatted(seconds()/60,seconds()%60);}
     void begin(){
         if(locked||!app.field.getText().isBlank()||slot.getScene()==null)return;
         locked=true;pressed=false;error=null;
-        if(!video){
+        live=ready=finishing=false;pausedAt=0;
+        if(video){
+            try{
+                file=Files.createTempFile(app.media,"circle-",".mp4");
+                camera=new Camera(w,file);
+            }catch(Exception e){
+                discard();app.info("Камера",e instanceof IllegalArgumentException?e.getMessage():"Установите FFmpeg в PATH и проверьте настройки камеры.");return;
+            }
+        }else{
             try{
                 if(app.clip!=null){app.clip.close();app.clip=null;}
                 AudioFormat format=new AudioFormat(16000,16,1,true,false);
                 line=AudioSystem.getTargetDataLine(format);
+                for(var mixer:AudioSystem.getMixerInfo())if(mixer.getName().equals(w.get("voiceDevice")))line=AudioSystem.getTargetDataLine(format,mixer);
                 line.open(format);
                 file=Files.createTempFile(app.media,"voice-",".wav");
                 var stream=new AudioInputStream(line);
@@ -80,9 +99,23 @@ final class Voice {
         }
         started=System.nanoTime();timer.setText("00:00");clock.playFromStart();
         Button cancel=app.cls(app.btn("Отменить",this::confirm),"danger");
-        HBox bar=app.row(app.cls(app.label("●"),"danger"),timer,app.dim(video?"Макет":""),app.gap(),app.icon("send","Отправить запись",this::finish));
-        StackPane recording=new StackPane(bar,cancel);HBox.setHgrow(recording,Priority.ALWAYS);
-        compose.getChildren().setAll(recording);
+        send=app.icon("send","Отправить запись",()->complete(true));send.setDisable(video);
+        preview.setText(video?"Просмотр":"Прослушать");preview.setDisable(video);
+        preview.setOnAction(e->complete(false));pause.setText("Пауза");
+        pause.setOnAction(e->{
+            if(line==null)return;
+            if(pausedAt==0){line.stop();pausedAt=System.nanoTime();pause.setText("Продолжить");}
+            else{started+=System.nanoTime()-pausedAt;pausedAt=0;line.start();pause.setText("Пауза");}
+        });
+        HBox bar=app.row(app.cls(app.label("●"),"danger"),timer,app.gap(),send);
+        StackPane recording=new StackPane(bar,cancel);
+        HBox actions=app.row(app.gap(),preview);
+        if(video){
+            var image=new javafx.scene.image.ImageView(camera.image);image.setClip(new javafx.scene.shape.Circle(72,72,72));
+            actions.getChildren().add(0,image);
+        }else actions.getChildren().add(pause);
+        var body=app.col(actions,recording);HBox.setHgrow(body,Priority.ALWAYS);
+        compose.getChildren().setAll(body);
         app.root.setRight(null);app.root.getLeft().setDisable(true);
         VBox parent=(VBox)compose.getParent();
         for(var node:parent.getChildren())if(node!=compose){
@@ -92,7 +125,7 @@ final class Voice {
     private void confirm(){
         if(app.confirm("Удалить запись?","Удалить"))discard();
     }
-    private void closeLine(){
+    private synchronized void closeLine(){
         if(line!=null){if(line.isOpen())line.stop();line.close();line=null;}
         if(writer!=null){
             try{writer.join(1200);if(writer.isAlive())error=new IOException("Не удалось завершить запись");}
@@ -101,29 +134,35 @@ final class Voice {
         }
     }
     void discard(){
-        hold.stop();clock.stop();closeLine();
+        hold.stop();clock.stop();closeLine();if(camera!=null){camera.discard();camera=null;}
         if(file!=null)try{Files.deleteIfExists(file);}catch(IOException ignored){}
         file=null;
         if(locked){locked=false;if(app.stage.isShowing())app.draw();}
     }
-    private void finish(){
-        if(!locked)return;
-        String t=duration();clock.stop();closeLine();
-        if(!video&&(error!=null||file.toFile().length()<=44)){
-            discard();app.info("Запись","Нет аудиоданных");return;
-        }
-        String id=w.send(chat,"Я",(video?"Кружок · макет · ":"Голосовое · ")+t);
-        if(video)w.toggle("circle."+id);else w.set("audio."+id,file.getFileName().toString());
-        if(chat.equals("saved"))w.add("saved",id);
+    private void complete(boolean publish){
+        if(!locked||finishing)return;
+        if(ready){deliver(publish);return;}
+        finishing=true;clock.stop();pause.setDisable(true);preview.setDisable(true);send.setDisable(true);
+        if(pausedAt==0)pausedAt=System.nanoTime();
+        Camera active=camera;
+        app.work.execute(()->{
+            boolean ok;
+            if(video)ok=active!=null&&active.finish();
+            else{closeLine();ok=error==null&&file!=null&&file.toFile().length()>44;}
+            Platform.runLater(()->{
+                if(!locked)return;
+                finishing=false;camera=null;
+                if(!ok){discard();app.info("Запись","Нет данных для отправки");return;}
+                ready=true;preview.setDisable(false);send.setDisable(false);deliver(publish);
+            });
+        });
+    }
+    private void deliver(boolean publish){
+        if(!publish){Player.open(app,file.getFileName().toString(),video);return;}
+        String id=w.send(chat,"Я",(video?"Кружок · ":"Голосовое · ")+duration());
+        if(video)w.set("circle."+id,"1");
+        w.set((video?"video.":"audio.")+id,file.getFileName().toString());
         locked=false;file=null;app.filter=app.tag="";app.change();
     }
-    static void play(Photon app,String key){
-        if(app.clip!=null){boolean playing=app.clip.isRunning();app.clip.close();app.clip=null;if(playing)return;}
-        try(var stream=AudioSystem.getAudioInputStream(app.media.resolve(key).toFile())){
-            Clip clip=AudioSystem.getClip();app.clip=clip;clip.open(stream);
-            clip.addLineListener(e->{if(e.getType()==LineEvent.Type.STOP)Platform.runLater(()->{
-                if(app.clip==clip){app.clip=null;clip.close();}
-            });});clip.start();
-        }catch(Exception e){app.info("Воспроизведение","Проверьте аудиофайл и устройство вывода.");}
-    }
+    static void play(Photon app,String key){Player.open(app,key,false);}
 }
