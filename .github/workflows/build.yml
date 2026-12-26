@@ -61,8 +61,10 @@ jobs:
               lipo $binary -verify_arch $arch
               if ($LASTEXITCODE -ne 0) { throw "Unexpected architecture for $binary" }
             }
-            /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Фотон использует микрофон для записи голосовых сообщений." out/Photon.app/Contents/Info.plist
-            if ($LASTEXITCODE -ne 0) { throw "Cannot add microphone usage description" }
+            python3 -c "import pathlib,plistlib; p=pathlib.Path('out/Photon.app/Contents/Info.plist'); d=plistlib.loads(p.read_bytes()); d['NSMicrophoneUsageDescription']='Фотон использует микрофон для записи голосовых сообщений.'; p.write_bytes(plistlib.dumps(d))"
+            if ($LASTEXITCODE -ne 0) { throw "Cannot update microphone usage description" }
+            plutil -lint out/Photon.app/Contents/Info.plist
+            if ($LASTEXITCODE -ne 0) { throw "Invalid Info.plist" }
             codesign --force --deep --sign - out/Photon.app
             if ($LASTEXITCODE -ne 0) { exit 1 }
             codesign --verify --deep --strict out/Photon.app
