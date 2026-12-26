@@ -44,6 +44,15 @@ jobs:
           chmod +x gradlew
           ./gradlew :core:check :server:check :desktop:installDist :desktop:run -Psmoke
           cp LUCIDE-LICENSE desktop/build/install/desktop/lib/
+      - name: Package development service
+        if: runner.os == 'Linux'
+        run: ./gradlew :server:distZip
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: Development-service
+          path: server/build/distributions/*.zip
+          if-no-files-found: error
       - name: Package native launcher and runtime
         shell: pwsh
         run: |
@@ -142,7 +151,7 @@ jobs:
           gzip -t *.tar.gz
           sha256sum Photon-* > SHA256SUMS.txt
           cat > ../notes.md <<'NOTES'
-          Локальный макет Фотона. Переписки сохраняются на устройстве. Сервер, доставка между устройствами и настоящие звонки пока не подключены.
+          Локальные переписки остаются на устройстве. В настройках есть отдельный тестовый сервис сообществ с ручным обновлением. Инструкции в docs/Network.md. Автоматической синхронизации, публичной регистрации и звонков пока нет.
           - Windows 10/11 x64 — распакуйте всю папку и откройте Photon.exe.
           - Intel Mac использует Java 25 и JavaFX 21. Остальные настольные сборки используют Java 27.
           - macOS — arm64 для Apple Silicon или x64 для Intel. Приложение с локальной подписью, без нотариального заверения Apple.

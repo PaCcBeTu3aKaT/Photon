@@ -142,12 +142,13 @@ class MainActivity : ComponentActivity() {
             }catch(e:Exception){toast(address)}
         }
     }
-    private fun searchPage(scope:String,initial:String){
+    private var returnToSearch:(()->Unit)?=null
+    private fun searchPage(scope:String,initial:String,sortBy:String="Новые",start:Int=0){
         val q=input("Слова, от:@имя, тип:pdf, с:гггг-мм-дд",initial)
         val results=box()
         val body=box().apply{setBackgroundColor(bg);addView(q)}
         val nav=box(true)
-        var order="Новые"
+        var order=sortBy
         var token=0
         var future:java.util.concurrent.Future<*>?=null
         val dialog=AlertDialog.Builder(this).setTitle("Локально · "+if(scope=="")"Все" else model.d.path(scope)).setView(body)
@@ -158,20 +159,34 @@ class MainActivity : ComponentActivity() {
             val request=++token;future?.cancel(true)
             q.postDelayed({
                 if(request==token&&dialog.isShowing){
-                    val data=model.copyState()
+                    val data=model.snapshotForSearch()
                     val query=q.text.toString()
                     val sort=order
-                    future=worker.submit {
-                        val found=runCatching{Search(Workspace(Workspace.encode(data)),query,java.time.ZoneId.systemDefault()).page(scope,sort,offset,31)}
+                    future=netWorker.submit {
+                        val found=runCatching{Search(data,query,java.time.ZoneId.systemDefault()).results(scope,sort,offset,31)}
                         runOnUiThread{
                             if(request==token&&dialog.isShowing&&!isDestroyed){
                                 results.removeAllViews()
                                 val ids=found.getOrNull()
                                 if(ids.isNullOrEmpty())results.addView(text(if(ids==null)"Проверьте дату" else "Совпадений нет"))
                                 if(offset>0)results.addView(text("Предыдущие"){run(offset-30)})
-                                for(m in ids.orEmpty().take(30))if(model.d.accessible(m)){
+                                var previous=""
+                                for(hit in ids.orEmpty().take(30)){
+                                    val m=hit.id
+                                    if(!model.d.accessible(m)||data.title(m)!=model.title(m))continue
                                     val c=model.get("origin.$m")
-                                    results.addView(text(model.d.path(c)+"\n"+pages.summary(m),15){dialog.dismiss();toMessage(c,m)})
+                                    if(c!=previous){results.addView(text(model.d.path(c),14).apply{setTextColor(dim)});previous=c}
+                                    val snippet=SpannableStringBuilder(model.get("author.$m")+"   "+model.time(m,"dd.MM.yyyy HH:mm")+"\n"+hit.before)
+                                    val begin=snippet.length
+                                    snippet.append(hit.match)
+                                    if(snippet.length>begin)snippet.setSpan(BackgroundColorSpan(accent),begin,snippet.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                    snippet.append(hit.after)
+                                    val result=text("",15){
+                                        dialog.dismiss();toMessage(c,m)
+                                        returnToSearch={searchPage(scope,query,sort,offset)}
+                                        jump=m;draw()
+                                    }
+                                    result.text=snippet;results.addView(result)
                                 }
                                 if((ids?.size?:0)>30)results.addView(text("Далее"){run(offset+30)})
                             }
@@ -183,8 +198,17 @@ class MainActivity : ComponentActivity() {
         for(sort in listOf("Новые","Старые","Релевантность"))nav.addView(text(sort,13){order=sort;run(0)})
         nav.addView(text("Везде",13){dialog.dismiss();searchPage("",q.text.toString())})
         body.addView(HorizontalScrollView(this).apply{addView(nav)})
+        val filters=box(true)
+        for(key in listOf("с","по"))filters.addView(text(if(key=="с")"С даты" else "По дату",14){
+            val now=java.time.LocalDate.now()
+            android.app.DatePickerDialog(this,{_,year,month,day->q.append(" $key:"+java.time.LocalDate.of(year,month+1,day))},
+                now.year,now.monthValue-1,now.dayOfMonth).show()
+        })
+        for(key in listOf("от:@","в:","тип:pdf","метка:","серия:","есть:ссылка","есть:закреп","есть:реакция","есть:я","есть:новое","есть:упоминание"))
+            filters.addView(text(key,14){q.append(" $key");q.requestFocus()})
+        body.addView(HorizontalScrollView(this).apply{addView(filters)})
         body.addView(ScrollView(this).apply{addView(results)})
-        q.watch{run(0)};dialog.setOnDismissListener{future?.cancel(true)};dialog.show();run(0)
+        q.watch{run(0)};dialog.setOnDismissListener{future?.cancel(true)};dialog.show();run(start)
     }
     private val thumbs by lazy{Thumbnails(this)}
     private fun avatar(key:String,fallback:String,action:()->Unit):View{
@@ -528,11 +552,11 @@ class MainActivity : ComponentActivity() {
     }
     private fun home(){server="";screen="list";draw()}
     private fun open(id:String){if(!model.d.visible(id))return
-        chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
+        returnToSearch=null;chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
     private fun account(id:String){
         val target=runCatching{ProfileStore.directory(filesDir,id)}.getOrElse{toast("Ошибка хранилища");finish();return}
         live.disconnect();player?.release();player=null;routes.clear();foldedReplies.clear();thumbs.clear();model.switchTo(id);mediaDir=target
-        call="";chat="";tab="";archive=false;search="";home()
+        returnToSearch=null;call="";chat="";tab="";archive=false;search="";home()
     }
     private fun accounts(){
         val ids=model.accounts()
@@ -1016,6 +1040,10 @@ class MainActivity : ComponentActivity() {
     }
     private fun messages(v:LinearLayout){
         if(model.flag("wall.$chat"))v.background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(bg,accent))
+        returnToSearch?.let{resume->
+            val row=box(true);row.fill(text("‹  К результатам поиска",14){resume()})
+            row.addView(text("×",16){remember();returnToSearch=null;draw()});v.addView(row)
+        }
         if(filter!="")v.addView(text("×   Поиск · $filter",14){filter="";draw()})
         if(chat=="saved")tabs(v,"tags",tag){tag=it}
         val pins=model.pins(chat)

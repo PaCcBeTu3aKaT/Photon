@@ -21,9 +21,12 @@ public final class Workspace {
         set(list,String.join(",",items.subList(0,Math.min(items.size(),limit))));
     }
     public interface Store { byte[] read() throws Exception; void write(byte[] snapshot) throws Exception; }
-    private final Properties data = new Properties();
+    private final Properties data;
     private String account="g";
+    private Workspace(Properties frozen, String active){data=frozen;account=active;}
+    public Workspace snapshotForSearch(){return new Workspace(copyState(),account);}
     public Workspace(byte[] state) throws IOException {
+        data=new Properties();
         if(state!=null) {
             data.load(new ByteArrayInputStream(state));
             if(!"1".equals(data.getProperty("format"))) throw new IOException("Неизвестный формат данных");
@@ -225,7 +228,7 @@ public final class Workspace {
     public List<String> chats(String tab,boolean archive,String query){
         List<String> result=list("chats");
         result.removeIf(c->flag("arch."+c)!=archive||!d.visible(c)||!d.matches(tab,c)||
-            !(title(c).toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))||!messages(c,query,"").isEmpty()));
+            !(Search.norm(title(c)+" "+get("handle."+c)).contains(Search.norm(query))||!messages(c,query,"").isEmpty()));
         d.sort(result,tab);return result;
     }
     public String last(String c){List<String> l=list("history."+c);return l.isEmpty()?"":l.get(l.size()-1);}

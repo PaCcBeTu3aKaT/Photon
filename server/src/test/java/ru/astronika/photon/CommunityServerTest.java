@@ -111,4 +111,38 @@ class CommunityServerTest {
         as(owner,"lock");denied(owner,"send","text","Закрыто","nonce","4");
         assertTrue(Integer.parseInt(as(owner,"audit").getProperty("count"))>4);
     }
+    @Test void ownerCanInspectRoleInheritanceAndTransferOnlyWithConfirmation()throws Exception{
+        join();
+        String id=as(owner,"role","title","Автор","rank","7","color","#FF9000").getProperty("role");
+        as(owner,"assign","role",id,"target","boris");
+        Properties roles=as(owner,"roles","target","boris");
+        assertEquals("1",roles.getProperty("0.assigned"));assertEquals("#FF9000",roles.getProperty("0.color"));
+        denied(friend,"roles");denied(friend,"permissions","subject","boris","scope","main");
+        as(owner,"rule","subject",id,"scope","default","right","WRITE","decision","DENY");
+        Properties result=as(owner,"permissions","subject","boris","scope","main");
+        assertEquals("INHERIT",result.getProperty("WRITE"));assertEquals("false",result.getProperty("effective.WRITE"));
+        as(owner,"rule","subject","boris","scope","main","right","WRITE","decision","ALLOW");
+        assertEquals("false",as(owner,"permissions","subject","boris","scope","main").getProperty("effective.WRITE"));
+        denied(friend,"send","text","Нет","nonce","unique");
+        denied(owner,"transfer","target","boris","confirm","anna");
+        as(owner,"transfer","target","boris","confirm","boris");denied(owner,"settings");
+        assertEquals("true",as(friend,"rooms").getProperty("owner"));
+        assertNotNull(send(friend,"Права владельца"));
+    }
+    @Test void threadCannotChangePublicationRights()throws Exception{
+        join();
+        as(owner,"rule","subject","boris","scope","news","right","PUBLISH","decision","ALLOW");
+        String post=as(friend,"send","room","news","nonce","post","text","Текст").getProperty("msg");
+        as(owner,"rule","subject","boris","scope","news","right","PUBLISH","decision","DENY");
+        denied(friend,"edit","room","news","msg",post,"thread",post,"text","Правка");
+        String id=as(friend,"send","room","news","thread",post,"nonce","answer","text","Реплика").getProperty("msg");
+        as(friend,"edit","room","news","msg",id,"thread",post,"text","Правка");
+        as(owner,"rule","subject","boris","scope","news","right","THREAD","decision","DENY");
+        assertEquals("false",as(friend,"history","room","news","thread",post).getProperty("writable"));
+        denied(friend,"edit","room","news","msg",id,"thread",post,"text","Ещё");
+        as(owner,"ban","target","boris");
+        assertEquals(space,friend.call("blocked").getProperty("0.space"));
+        assertEquals("0",other.call("blocked").getProperty("count"));
+        as(friend,"appeal","text","Прошу проверить");assertEquals("1",friend.call("blocked").getProperty("0.appealed"));
+    }
 }

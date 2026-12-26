@@ -21,6 +21,7 @@ final class CommunityStore implements AutoCloseable {
             sql.execute("CREATE TABLE IF NOT EXISTS members(space TEXT, actor TEXT, state TEXT, joined INTEGER, muted INTEGER DEFAULT 0, PRIMARY KEY(space,actor))");
             sql.execute("CREATE TABLE IF NOT EXISTS rooms(space TEXT, id TEXT, title TEXT, category TEXT, kind TEXT, locked INTEGER DEFAULT 0, PRIMARY KEY(space,id))");
             sql.execute("CREATE TABLE IF NOT EXISTS roles(space TEXT, id TEXT, title TEXT, rank INTEGER, PRIMARY KEY(space,id))");
+            sql.execute("CREATE TABLE IF NOT EXISTS roleColors(space TEXT, role TEXT, color TEXT, PRIMARY KEY(space,role))");
             sql.execute("CREATE TABLE IF NOT EXISTS assignments(space TEXT, actor TEXT, role TEXT, PRIMARY KEY(space,actor,role))");
             sql.execute("CREATE TABLE IF NOT EXISTS rules(space TEXT, scope TEXT, subject TEXT, capability TEXT, decision TEXT, PRIMARY KEY(space,scope,subject,capability))");
             sql.execute("CREATE TABLE IF NOT EXISTS invites(id TEXT PRIMARY KEY, space TEXT, expires INTEGER, uses INTEGER, maker TEXT)");
@@ -88,13 +89,15 @@ final class CommunityStore implements AutoCloseable {
             update("INSERT INTO audit(space,actor,command,target,time) VALUES(?,?,?,?,?)",id,actor,cmd,detail,now);
         }
         boolean allowed(String roomId,Policy.Right right)throws SQLException{
-            if(owner)return true;
+            return owner||effective(actor,roomId,right);
+        }
+        boolean effective(String user,String roomId,Policy.Right right)throws SQLException{
             String category=value("SELECT category FROM rooms WHERE space=? AND id=?",space,roomId);
             List<Policy.Rule> rules=new ArrayList<>();
             try(var st=prepare("""
                 SELECT decision FROM rules WHERE space=? AND capability=? AND scope IN ('*',?,?)
                 AND (subject IN ('*',?) OR subject IN (SELECT role FROM assignments WHERE space=? AND actor=?))
-                """,space,right.name(),roomId,category,actor,space,actor);var rs=st.executeQuery()){
+                """,space,right.name(),roomId,category,user,space,user);var rs=st.executeQuery()){
                 while(rs.next())rules.add(Policy.Rule.valueOf(rs.getString(1)));
             }
             return Policy.allowed(right.basic,rules);
@@ -128,6 +131,9 @@ final class CommunityStore implements AutoCloseable {
         }
         Properties run()throws SQLException{
             if(cmd.equals("me")){out.setProperty("actor",actor);return out;}
+            if(cmd.equals("blocked")){
+                rows(out,"SELECT space,EXISTS(SELECT 1 FROM appeals a WHERE a.space=m.space AND a.actor=m.actor) AS appealed FROM members m WHERE actor=? AND state='banned'",actor);return out;
+            }
             if(cmd.equals("spaces")){
                 rows(out,"SELECT s.id,s.title FROM spaces s JOIN members m ON m.space=s.id WHERE actor=? AND state='active' ORDER BY title,id LIMIT 100",actor);return out;
             }
@@ -153,12 +159,42 @@ final class CommunityStore implements AutoCloseable {
                 }
                 int index=0;
                 for(String id:ids)if(allowed(id,READ)){
-                    out.setProperty(index+".id",id);out.setProperty(index+".title",value("SELECT title FROM rooms WHERE space=? AND id=?",space,id));index++;
+                    out.setProperty(index+".id",id);
+                    try(var st=prepare("SELECT title,kind,category FROM rooms WHERE space=? AND id=?",space,id);var rs=st.executeQuery()){
+                        if(rs.next())for(String key:List.of("title","kind","category"))out.setProperty(index+"."+key,rs.getString(key));
+                    }
+                    index++;
                 }
+                if(owner)for(String key:List.of("slow","history","approval"))out.setProperty(key,value("SELECT "+key+" FROM spaces WHERE id=?",space));
+                out.setProperty("moderator",""+allowed("*",MODERATE));
                 out.setProperty("invite",""+allowed("*",INVITE));out.setProperty("owner",""+owner);
                 out.setProperty("count",""+index);return out;
             }
             switch(cmd){
+                case "roles" -> {
+                    require(owner);
+                    if(!target.isEmpty())active(target);
+                    rows(out,"""
+                        SELECT r.id,r.title,r.rank,coalesce(c.color,'') AS color,
+                          EXISTS(SELECT 1 FROM assignments a WHERE a.space=r.space AND a.role=r.id AND a.actor=?) AS assigned
+                        FROM roles r LEFT JOIN roleColors c ON c.space=r.space AND c.role=r.id
+                        WHERE r.space=? ORDER BY r.rank DESC,r.title,r.id LIMIT 50 OFFSET ?
+                        """,target,space,quantity(p,"offset",0,100000));
+                    return out;
+                }
+                case "permissions" -> {
+                    require(owner);
+                    String scope=arg(p,"scope",48),subject=arg(p,"subject",48);
+                    validScope(scope,subject);
+                    boolean individual=!subject.equals("*")&&!"".equals(value("SELECT actor FROM members WHERE space=? AND actor=? AND state='active'",space,subject));
+                    boolean privileged=value("SELECT owner FROM spaces WHERE id=?",space).equals(subject);
+                    for(Policy.Right right:Policy.Right.values()){
+                        String rule=value("SELECT decision FROM rules WHERE space=? AND scope=? AND subject=? AND capability=?",space,scope,subject,right.name());
+                        out.setProperty(right.name(),rule.isEmpty()?"INHERIT":rule);
+                        if(individual)out.setProperty("effective."+right,""+(privileged||effective(subject,scope,right)));
+                    }
+                    return out;
+                }
                 case "invite" -> {
                     require(allowed("*",INVITE));
                     int uses=quantity(p,"uses",1,1000),ttl=quantity(p,"ttl",3600,604800);valid(ttl>0&&uses>0);
@@ -171,17 +207,18 @@ final class CommunityStore implements AutoCloseable {
                     require(owner);update("UPDATE spaces SET slow=?,approval=?,history=? WHERE id=?",quantity(p,"slow",0,86400),quantity(p,"approval",0,1),quantity(p,"history",1,1),space);
                 }
                 case "transfer" -> {
-                    require(owner&&target.equals(p.getProperty("confirm")));active(target);
+                    require(owner&&!actor.equals(target)&&target.equals(p.getProperty("confirm")));active(target);
                     update("UPDATE spaces SET owner=? WHERE id=?",target,space);
                 }
                 case "addRoom" -> {
                     require(owner);String id=uuid(),kind=arg(p,"kind",16);
                     valid(Set.of("text","forum","voice","channel","event").contains(kind));
                     String category=p.getProperty("category","default");valid(category.matches("[a-z0-9_]{1,32}"));
+                    valid(value("SELECT id FROM rooms WHERE space=? AND id=?",space,category).isEmpty());
                     update("INSERT INTO rooms(space,id,title,category,kind) VALUES(?,?,?,?,?)",space,id,arg(p,"title",120),category,kind);out.setProperty("room",id);
                 }
                 case "members" -> {
-                    out.setProperty("moderator",""+allowed("*",MODERATE));
+                    out.setProperty("moderator",""+allowed("*",MODERATE));out.setProperty("owner",""+owner);
                     require(allowed("*",READ));
                     rows(out,"SELECT actor,state FROM members WHERE space=? AND (state='active' OR ?=1) AND actor LIKE ? ORDER BY actor LIMIT 50 OFFSET ?",
                         space,allowed("*",MODERATE)?1:0,"%"+p.getProperty("query","")+"%",quantity(p,"offset",0,10000000));return out;
@@ -207,7 +244,11 @@ final class CommunityStore implements AutoCloseable {
                     }
                 }
                 case "role" -> {
-                    require(owner);String id=uuid();update("INSERT INTO roles VALUES(?,?,?,?)",space,id,arg(p,"title",64),quantity(p,"rank",1,10000));out.setProperty("role",id);
+                    require(owner);String id=uuid(),color=p.getProperty("color","#889B91");
+                    valid(color.matches("#[0-9A-Fa-f]{6}"));
+                    update("INSERT INTO roles VALUES(?,?,?,?)",space,id,arg(p,"title",64),quantity(p,"rank",1,10000));
+                    update("INSERT INTO roleColors VALUES(?,?,?)",space,id,color);out.setProperty("role",id);
+                    audit(space,id);return out;
                 }
                 case "assign" -> {
                     active(target);require(allowed("*",ROLES)&&!actor.equals(target)&&!value("SELECT owner FROM spaces WHERE id=?",space).equals(target));
@@ -217,12 +258,12 @@ final class CommunityStore implements AutoCloseable {
                     require(owner);
                     if(quantity(p,"add",1,1)==1)update("INSERT OR IGNORE INTO assignments VALUES(?,?,?)",space,target,role);
                     else update("DELETE FROM assignments WHERE space=? AND actor=? AND role=?",space,target,role);
+                    audit(space,target+"/"+role+"/"+p.getProperty("add","1"));return out;
                 }
                 case "rule" -> {
                     require(owner);
                     String scope=arg(p,"scope",48),subject=arg(p,"subject",48);
-                    valid(scope.equals("*")||!value("SELECT id FROM rooms WHERE space=? AND (id=? OR category=?)",space,scope,scope).isEmpty());
-                    valid(subject.equals("*")||!value("SELECT id FROM roles WHERE space=? AND id=?",space,subject).isEmpty()||!value("SELECT actor FROM members WHERE space=? AND actor=?",space,subject).isEmpty());
+                    validScope(scope,subject);
                     String right=Policy.Right.valueOf(arg(p,"right",20)).name(),rule=Policy.Rule.valueOf(arg(p,"decision",10)).name();
                     update("INSERT OR REPLACE INTO rules VALUES(?,?,?,?,?)",space,scope,subject,right,rule);
                     audit(space,scope+"/"+subject+"/"+right+"/"+rule);return out;
@@ -230,6 +271,10 @@ final class CommunityStore implements AutoCloseable {
                 default -> {return stream();}
             }
             audit(space,target);return out;
+        }
+        void validScope(String scope,String subject)throws SQLException{
+            valid(scope.equals("*")||!value("SELECT id FROM rooms WHERE space=? AND (id=? OR category=?)",space,scope,scope).isEmpty());
+            valid(subject.equals("*")||!value("SELECT id FROM roles WHERE space=? AND id=?",space,subject).isEmpty()||!value("SELECT actor FROM members WHERE space=? AND actor=?",space,subject).isEmpty());
         }
         String author(long msg)throws SQLException{
             String who=value("SELECT actor FROM messages WHERE space=? AND room=? AND seq=? AND time>=? AND removed=0",space,room,msg,since);
@@ -242,7 +287,8 @@ final class CommunityStore implements AutoCloseable {
             if(thread!=0)author(thread);
             boolean locked=number("SELECT locked FROM rooms WHERE space=? AND id=?",space,room)==1;
             boolean restricted=number("SELECT muted FROM members WHERE space=? AND actor=?",space,actor)>now;
-            boolean write=allowed(room,WRITE)&&(!kind.equals("channel")||thread>0||allowed(room,PUBLISH))&&!restricted&&!locked;
+            boolean write=allowed(room,WRITE)&&(!kind.equals("channel")||thread>0||allowed(room,PUBLISH))
+                &&(thread==0||allowed(room,THREAD))&&!restricted&&!locked;
             switch(cmd){
                 case "history","find","saved","pins" -> {
                     String clause=switch(cmd){
@@ -264,6 +310,7 @@ final class CommunityStore implements AutoCloseable {
                         AND instr(m.normalized,?)>0
                         """+clause+" ORDER BY m.seq LIMIT 40",since,actor,space,room,after,since,query);
                     out.setProperty("pin",""+allowed(room,PIN));out.setProperty("moderator",""+allowed(room,MODERATE));
+                    out.setProperty("locked",""+locked);
                     out.setProperty("writable",""+write);return out;
                 }
                 case "send" -> {
@@ -277,7 +324,6 @@ final class CommunityStore implements AutoCloseable {
                             throw new Reject(409);
                         out.setProperty("msg",""+prior);return out;
                     }
-                    if(thread!=0)require(allowed(room,THREAD));
                     long slow=number("SELECT slow FROM spaces WHERE id=?",space);
                     if(!owner&&slow>0&&number("SELECT max(time) FROM messages WHERE space=? AND room=? AND actor=?",space,room,actor)>now-1000*slow)throw new Reject(429);
                     update("INSERT INTO messages(space,room,actor,nonce,time,body,normalized,reply,thread) VALUES(?,?,?,?,?,?,?,?,?)",space,room,actor,nonce,now,body,Search.norm(body),reply,thread);
@@ -306,7 +352,8 @@ final class CommunityStore implements AutoCloseable {
                     else update("DELETE FROM pins WHERE msg=?",msg);
                 }
                 case "edit" -> {
-                    require(write&&author(msg).equals(actor));String text=arg(p,"text",6000);
+                    require(write&&author(msg).equals(actor)&&number("SELECT thread FROM messages WHERE seq=?",msg)==thread);
+                    String text=arg(p,"text",6000);
                     update("UPDATE messages SET body=?,normalized=?,edited=1 WHERE seq=?",text,Search.norm(text),msg);
                 }
                 case "delete" -> {

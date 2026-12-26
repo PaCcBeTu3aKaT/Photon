@@ -93,4 +93,14 @@ class ProgramTest {
             assertEquals(r.basic,Policy.allowed(r.basic,List.of(Policy.Rule.INHERIT)));
         }
     }
+    @Test void searchShowsTheActualMatchAndChecksLinkAccess(){
+        String body="🎈".repeat(90)+"Отчёт ||скрытый фрагмент||";
+        String message=w.send(c,"Я",body);
+        var results=new Search(w.snapshotForSearch(),"отчет",ZoneOffset.UTC).results(c,"",0,10);
+        assertEquals(1,results.size());var hit=results.get(0);
+        assertEquals("Отчёт",hit.match);assertTrue(hit.before.startsWith("…"));assertFalse(hit.after.contains("скрытый"));
+        Search link=new Search(w,"photon://message/"+c+"/"+message,ZoneOffset.UTC);
+        assertEquals(List.of(message),link.page("","",0,10));
+        w.toggle("revoked."+c);assertTrue(link.page("","",0,10).isEmpty());
+    }
 }

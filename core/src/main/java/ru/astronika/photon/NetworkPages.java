@@ -60,6 +60,16 @@ public final class NetworkPages {
                 String name=data.getProperty(i+".title"),id=data.getProperty(i+".id");
                 p.add(name,()->{space=id;title=name;rooms();});
             }
+            p.add("Блокировки и апелляции",()->call("blocked",result->{
+                Page blocked=new Page("Мои ограничения").add("‹   Назад",this::spaces);
+                if(count(result)==0)blocked.note("Нет ограничений");
+                for(int i=0;i<count(result);i++){
+                    String id=result.getProperty(i+".space");
+                    blocked.add(id+("1".equals(result.getProperty(i+".appealed"))?" · изменить апелляцию":" · обжаловать"),()->
+                        ui.input("Причина","",s->call("appeal",x->spaces(),"space",id,"text",s)));
+                }
+                render.accept(blocked);
+            }));
             p.add("+ Сервер",()->ui.input("Название","",name->call("create",r->spaces(),"title",name)));
             p.add("Вступить",()->ui.input("Код приглашения","",code->{
                 String token=code.trim().replaceFirst("^photon://invite/","");
@@ -77,16 +87,24 @@ public final class NetworkPages {
             Page p=new Page(title).add("‹   Мои серверы",this::spaces);
             for(int i=0;i<count(data);i++){
                 String id=data.getProperty(i+".id"),name=data.getProperty(i+".title");
-                p.add("#   "+name,()->{room=id;roomTitle=name;timeline("history","0","","0");});
+                p.add(data.getProperty(i+".category","")+"   ›   "+name,()->{room=id;roomTitle=name;timeline("history","0","","0");});
             }
             p.add("Участники",()->members(0));
-            if("true".equals(data.getProperty("invite")))p.add("Пригласить",()->call("invite",r->{
-                String token=r.getProperty("invite"),link="photon://invite/"+token;
-                render.accept(new Page("Однократное приглашение").note("Действует 1 час").add("Копировать",()->ui.copy(link))
-                    .add("QR",()->ui.qr(link)).add("Отозвать",()->call("revoke",x->rooms(),"invite",token)).add("Назад",this::rooms));
-            }));
+            if("true".equals(data.getProperty("invite")))p.add("Пригласить",this::invite);
             if("true".equals(data.getProperty("owner"))){
-                p.add("+ Текстовая комната",()->ui.input("Название","",name->call("addRoom",r->rooms(),"title",name,"kind","text")));
+                p.add("Настройки сервера",()->settings(data));
+                p.add("Роли и права",()->roles(data,"",0));
+            }
+            if("true".equals(data.getProperty("moderator"))){
+                p.add("Апелляции",()->call("appeals",r->{
+                    Page list=new Page("Апелляции").add("‹   Назад",this::rooms);
+                    if(count(r)==0)list.note("Нет обращений");
+                    for(int i=0;i<count(r);i++){
+                        String user=r.getProperty(i+".actor");
+                        list.add("@"+user+"\n"+r.getProperty(i+".reason"),()->ui.confirm("Снять блокировку @"+user+"?",()->call("unban",x->rooms(),"target",user)));
+                    }
+                    render.accept(list);
+                }));
                 p.add("Журнал",()->call("audit",r->{
                     Page events=new Page("Журнал").add("‹   Назад",this::rooms);
                     for(int i=0;i<count(r);i++)events.note("@"+r.getProperty(i+".actor")+" · "+r.getProperty(i+".command")+" "+r.getProperty(i+".target"));
@@ -96,26 +114,115 @@ public final class NetworkPages {
             render.accept(p);
         });
     }
-    void members(int offset){
+    void invite(){
+        Page p=new Page("Приглашение").add("‹   Назад",this::rooms);
+        for(int hours:new int[]{1,24,168})for(int uses:new int[]{1,10,100}){
+            String label=hours+" ч · "+uses+" вход.";
+            p.add(label,()->call("invite",r->{
+                String token=r.getProperty("invite"),link="photon://invite/"+token;
+                render.accept(new Page("Приглашение").note(label).add("Копировать",()->ui.copy(link))
+                    .add("QR",()->ui.qr(link)).add("Отозвать",()->call("revoke",x->rooms(),"invite",token)).add("Назад",this::rooms));
+            },"ttl",""+(hours*3600),"uses",""+uses));
+        }
+        render.accept(p);
+    }
+    void settings(Properties data){
+        String slow=data.getProperty("slow","0"),approval=data.getProperty("approval","0"),history=data.getProperty("history","1");
+        Page p=new Page("Настройки сервера").add("‹   Назад",this::rooms);
+        p.add("Заявки · "+(approval.equals("1")?"включены":"выключены"),()->change(slow,approval.equals("1")?"0":"1",history));
+        p.add("История · "+(history.equals("1")?"полная":"с момента входа"),()->
+            ui.confirm("Изменить видимость старой переписки для участников?",()->change(slow,approval,history.equals("1")?"0":"1")));
+        p.add("Медленный режим · "+slow+" с",()->ui.input("Секунды от 0 до 86400",slow,v->change(v.trim(),approval,history)));
+        String[] names={"Чат","Канал","Форум"};
+        int n=0;
+        for(String kind:new String[]{"text","channel","forum"})p.add("+ "+names[n++],()->ui.input("Название","",name->
+            ui.input("Категория · a-z, 0-9 и _","default",category->call("addRoom",r->rooms(),"title",name,"kind",kind,"category",category))));
+        render.accept(p);
+    }
+    void change(String slow,String approval,String history){
+        call("settings",r->rooms(),"slow",slow,"approval",approval,"history",history);
+    }
+    void roles(Properties data,String user,int offset){
+        call("roles",list->{
+            boolean assign=!user.isEmpty();
+            Runnable back=()->roles(data,user,offset);
+            Page p=new Page(assign?"Роли @"+user:"Роли и права").add("‹   Сервер",this::rooms);
+            if(assign)p.add("Личные права и проверка доступа",()->scopes(data,user,back));
+            else{
+                p.add("Права всех участников",()->scopes(data,"*",back));
+                p.add("+ Создать роль",()->ui.input("Название","",name->ui.input("Уровень от 0 до 10000","1",rank->
+                    ui.input("Цвет RGB","#889B91",color->call("role",r->back.run(),"title",name,"rank",rank,"color",color)))));
+            }
+            for(int i=0;i<count(list);i++){
+                String key=i+".",id=list.getProperty(key+"id"),name=list.getProperty(key+"title");
+                boolean has=list.getProperty(key+"assigned").equals("1");
+                if(assign)p.add((has?"✓   ":"○   ")+name,()->ui.confirm((has?"Снять":"Назначить")+" роль "+name+" у @"+user+"?",
+                    ()->call("assign",r->back.run(),"role",id,"target",user,"add",has?"0":"1")));
+                else p.add(list.getProperty(key+"rank")+"   "+name+"   "+list.getProperty(key+"color"),()->scopes(data,id,back));
+            }
+            if(offset>0)p.add("Назад",()->roles(data,user,offset-50));if(count(list)==50)p.add("Далее",()->roles(data,user,offset+50));
+            render.accept(p);
+        },"offset",""+offset,"target",user);
+    }
+    void scopes(Properties data,String subject,Runnable back){
+        Page p=new Page("Область прав").add("‹   Назад",back);
+        Map<String,String> scopes=new LinkedHashMap<>();scopes.put("*","Весь сервер");
+        for(int i=0;i<count(data);i++){
+            String category=data.getProperty(i+".category");
+            scopes.put(category,"Категория · "+category);scopes.put(data.getProperty(i+".id"),"# "+data.getProperty(i+".title"));
+        }
+        scopes.forEach((id,name)->p.add(name,()->permissions(subject,id,name,()->scopes(data,subject,back))));
+        render.accept(p);
+    }
+    void permissions(String subject,String scope,String title,Runnable back){
+        call("permissions",data->{
+            Runnable refresh=()->permissions(subject,scope,title,back);
+            Page p=new Page(title).add("‹   Назад",back).note("Запрет участника или роли на любом уровне имеет приоритет. Блокировки и медленный режим проверяются отдельно.");
+            Map<String,String> choices=new LinkedHashMap<>();
+            choices.put("INHERIT","Унаследовано");choices.put("ALLOW","Разрешено");choices.put("DENY","Запрещено");
+            for(Policy.Right right:Policy.Right.values()){
+                if(!Arrays.asList(Policy.Right.READ,Policy.Right.WRITE,Policy.Right.REACT,Policy.Right.THREAD,Policy.Right.INVITE,Policy.Right.PIN,Policy.Right.MODERATE,Policy.Right.PUBLISH).contains(right))continue;
+                if(right==Policy.Right.INVITE&&!scope.equals("*"))continue;
+                String actual=data.getProperty("effective."+right);
+                String status=actual==null?"":Boolean.parseBoolean(actual)?" · итог ✓":" · итог ×";
+                p.add(right.label+" · "+choices.get(data.getProperty(right.name()))+status,()->{
+                    Page set=new Page(right.label).add("‹   Отмена",refresh);
+                    choices.forEach((key,name)->set.add(name,()->ui.confirm("Изменить право «"+right.label+"» для «"+title+"»?",
+                        ()->call("rule",x->refresh.run(),"scope",scope,"subject",subject,"decision",key,"right",right.name()))));
+                    render.accept(set);
+                });
+            }
+            render.accept(p);
+        },"scope",scope,"subject",subject);
+    }
+    void members(int offset){members(offset,"");}
+    void members(int offset,String query){
         call("members",r->{
             Page p=new Page("Участники").add("‹   Сервер",this::rooms);
+            p.add("Найти участника · "+query,()->ui.input("Имя",query,text->members(0,text)));
             for(int i=0;i<count(r);i++){
                 String user=r.getProperty(i+".actor"),state=r.getProperty(i+".state");
                 if(user.equals(actor)||!"true".equals(r.getProperty("moderator")))p.note("@"+user);
                 else p.add("@"+user+"   ·   "+state,()->{
-                    Page card=new Page("@"+user).add("‹   Участники",()->members(offset));
-                    if(state.equals("pending"))card.add("Принять",()->call("approve",x->members(offset),"target",user));
-                    if(state.equals("banned"))card.add("Разбанить",()->call("unban",x->members(offset),"target",user));
+                    Page card=new Page("@"+user).add("‹   Участники",()->members(offset,query));
+                    if(state.equals("pending"))card.add("Принять",()->call("approve",x->members(offset,query),"target",user));
+                    if(state.equals("banned"))card.add("Разбанить",()->call("unban",x->members(offset,query),"target",user));
                     if(state.equals("active")){
-                        card.add("Ограничить на минуту",()->call("timeout",x->members(offset),"target",user));
-                        card.add("Заблокировать",()->ui.confirm("Отозвать доступ @"+user+" к серверу?",()->call("ban",x->members(offset),"target",user)));
+                        if(Boolean.parseBoolean(r.getProperty("owner"))){
+                            card.add("Роли и доступ",()->call("rooms",data->roles(data,user,0)));
+                            card.add("Передать владение",()->ui.confirm("Передать права владельца @"+user+"?",()->
+                                ui.input("Введите имя без @ для подтверждения","",name->call("transfer",x->rooms(),"target",user,"confirm",name))));
+                        }
+                        card.add("Исключить",()->ui.confirm("Исключить @"+user+"?",()->call("remove",x->members(offset,query),"target",user)));
+                        card.add("Ограничить на минуту",()->call("timeout",x->members(offset,query),"target",user));
+                        card.add("Заблокировать",()->ui.confirm("Отозвать доступ @"+user+" к серверу?",()->call("ban",x->members(offset,query),"target",user)));
                     }
                     render.accept(card);
                 });
             }
-            if(offset>0)p.add("Назад",()->members(offset-50));if(count(r)==50)p.add("Далее",()->members(offset+50));
+            if(offset>0)p.add("Назад",()->members(offset-50,query));if(count(r)==50)p.add("Далее",()->members(offset+50,query));
             render.accept(p);
-        },"offset",""+offset);
+        },"offset",""+offset,"query",query);
     }
     void timeline(String verb,String thread,String query,String after){
         call(verb,r->{
@@ -125,6 +232,10 @@ public final class NetworkPages {
                 thread.equals("0")&&verb.equals("history")?this::rooms:()->timeline("history","0","","0"));
             p.add("Обновить",refresh);
             boolean write="true".equals(r.getProperty("writable"));
+            if(Boolean.parseBoolean(r.getProperty("moderator"))&&verb.equals("history")&&thread.equals("0")){
+                boolean locked=Boolean.parseBoolean(r.getProperty("locked"));
+                p.add(locked?"Разрешить сообщения":"Закрыть отправку",()->ui.confirm("Изменить доступ к отправке для всех?",()->call("lock",x->refresh.run(),"locked",locked?"0":"1")));
+            }
             if(write)p.add("+ Написать",()->compose(thread,"0",refresh));
             if(thread.equals("0")){
                 p.add("Поиск",()->ui.input("Фраза",query,q->timeline("find","0",q,"0")));
@@ -143,7 +254,7 @@ public final class NetworkPages {
                     msg.add("Реакции",()->votes(id,refresh));
                     msg.add(saved?"Убрать из избранного":"Сохранить у меня",()->call("save",x->refresh.run(),"msg",id,"add",saved?"0":"1"));
                     if(Boolean.parseBoolean(r.getProperty("pin")))msg.add(pinned?"Открепить":"Закрепить",()->call("pin",x->refresh.run(),"msg",id,"add",pinned?"0":"1"));
-                    if(user.equals(actor)&&write)msg.add("Изменить",()->ui.input("Текст",body,s->call("edit",x->refresh.run(),"msg",id,"text",s)));
+                    if(user.equals(actor)&&write)msg.add("Изменить",()->ui.input("Текст",body,s->call("edit",x->refresh.run(),"msg",id,"thread",parent,"text",s)));
                     if(user.equals(actor)||Boolean.parseBoolean(r.getProperty("moderator")))msg.add("Удалить",()->ui.confirm("Удалить сообщение у всех?",()->call("delete",x->refresh.run(),"msg",id)));
                     render.accept(msg);
                 });

@@ -152,21 +152,33 @@ final class FxPages implements Pages.Host {
             String filter=query.get(),sort=order.getValue();int offset=start[0];
             pause.setOnFinished(e->{
                 if(request!=serial||q.getScene()==null||!w.account().equals(account))return;
-                var state=w.copyState();
+                Workspace snapshot=w.snapshotForSearch();
                 pending=a.work.submit(()->{
                     try{
-                        Workspace snapshot=new Workspace(Workspace.encode(state));
-                        var ids=new Search(snapshot,filter,ZoneId.systemDefault()).page(scope,sort,offset,31);
+                        var ids=new Search(snapshot,filter,ZoneId.systemDefault()).results(scope,sort,offset,31);
                         Platform.runLater(()->{
-                            if(request!=serial||!w.account().equals(account))return;
+                            if(request!=serial||q.getScene()==null||!w.account().equals(account))return;
                             results.getChildren().clear();
                             if(ids.isEmpty())results.getChildren().add(a.dim("Совпадений нет"));
-                            for(String m:ids.subList(0,Math.min(ids.size(),30)))if(w.d.accessible(m)){
+                            String previous="";
+                            for(var hit:ids.subList(0,Math.min(ids.size(),30))){
+                                String m=hit.id;
+                                if(!w.d.accessible(m)||!w.title(m).equals(snapshot.title(m)))continue;
                                 String c=w.get("origin."+m);
-                                Button b=a.btn(w.d.path(c)+"\n"+pages.summary(m),()->{
+                                if(!c.equals(previous)){
+                                    Label path=a.cls(a.label(w.d.path(c)),"signal");path.setWrapText(true);path.setMaxWidth(284);
+                                    results.getChildren().add(path);previous=c;
+                                }
+                                Button b=a.btn("",()->{
                                     if(w.d.accessible(m)){a.go(c,m);mount((VBox)scroll.getContent(),scroll.getVvalue());}
                                 });
-                                b.setWrapText(true);b.setAlignment(Pos.CENTER_LEFT);b.setMaxWidth(295);results.getChildren().add(b);
+                                var mark=new javafx.scene.text.Text(hit.match);
+                                mark.setStyle("-fx-font-weight:bold; -fx-underline:true; -fx-fill:-signal;");
+                                var snippet=new javafx.scene.text.TextFlow(new javafx.scene.text.Text(hit.before),mark,new javafx.scene.text.Text(hit.after));
+                                snippet.getStyleClass().add("emoji-text");snippet.setPrefWidth(254);
+                                b.setGraphic(a.col(a.dim(w.get("author."+m)+"   "+w.time(m,"dd.MM.yyyy HH:mm")),snippet));
+                                b.setAccessibleText(hit.before+hit.match+hit.after);
+                                b.setAlignment(Pos.CENTER_LEFT);b.setMaxWidth(287);results.getChildren().add(b);
                             }
                             if(offset>0)results.getChildren().add(a.btn("Предыдущие",()->{start[0]-=30;run();}));
                             if(ids.size()>30)results.getChildren().add(a.btn("Далее",()->{start[0]+=30;run();}));
