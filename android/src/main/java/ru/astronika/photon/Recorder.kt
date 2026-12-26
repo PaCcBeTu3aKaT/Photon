@@ -57,7 +57,7 @@ class Recorder(private val owner:Activity,private val model:Workspace) {
         if(active||video)return false
         if(!video){
             try{
-                file=File.createTempFile("voice-",".m4a",owner.filesDir)
+                file=File.createTempFile("voice-",".m4a",ProfileStore.directory(owner.filesDir,model.account()))
                 val rec=if(android.os.Build.VERSION.SDK_INT>=31)MediaRecorder(owner) else MediaRecorder()
                 device=rec
                 rec.setAudioSource(MediaRecorder.AudioSource.MIC)

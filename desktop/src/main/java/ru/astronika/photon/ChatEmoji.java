@@ -20,6 +20,7 @@ final class ChatEmoji {
 
     ChatEmoji(Photon app){this.app=app;w=app.w;}
 
+    void clearCache(){custom.clear();}
     Node picture(String key,int size){
         ImageView v;
         if(Emoji.custom(key)){
@@ -180,7 +181,7 @@ final class ChatEmoji {
         add.setOnAction(e->{importEmoji(group);search.clear();page[0]=0;refresh.run();});
         grid.setMinSize(356,286);
         VBox body=app.col(search,app.row(group,app.gap(),add),grid,app.row(back,position,app.gap(),next),app.dim("ПКМ · быстрые, любимые и варианты тона"));
-        
+
         if(msg==null)body.getChildren().add(0,app.row(app.title("Эмодзи"),app.btn("Стикеры",()->{dialog.close();app.attachments.library(app.current(),"Стикеры");}),app.btn("GIF",()->{dialog.close();app.attachments.library(app.current(),"GIF");})));
         refresh.run();dialog.getDialogPane().setContent(body);dialog.showAndWait();
     }

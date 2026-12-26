@@ -70,7 +70,7 @@ public final class Workspace {
         if(source.isEmpty()||!list("history."+source).contains(message)||!d.accessible(message)||!d.writable(destination)||flag("noCopy."+d.root(source)))
             throw new IllegalArgumentException("Сообщение или чат недоступны");
         String copy=append(destination,"Я",title(message),false);
-        for(String k:new String[]{"audio.","circle.","files.","media.","alt.","video.","heading.","inline."})set(k+copy,get(k+message));
+        for(String k:new String[]{"audio.","circle.","files.","media.","alt.","video.","heading.","inline.","options.","pollClosed.","contact."})set(k+copy,get(k+message));
         return copy;
     }
     String append(String chat,String author,String text,boolean consumeDraft){
@@ -186,7 +186,7 @@ public final class Workspace {
         String thread=get("thread."+i);
         if(!thread.isEmpty())set("title."+thread,"Обсуждение удалённого сообщения");
         for(String version:list("versions."+i))set("title."+version,"");
-        for(String k:new String[]{"quote","versions","files","note","heading","video","media","alt","transcript","inline"})set(k+"."+i,"");
+        for(String k:new String[]{"quote","versions","files","note","heading","video","media","alt","transcript","inline","options","vote","pollClosed","contact"})set(k+"."+i,"");
         if(get("reply."+chat).equals(i))set("reply."+chat,"");
         for(String key:reactions(i))data.remove(account+".actors."+i+"."+key);
         data.remove(account+".reactions."+i);

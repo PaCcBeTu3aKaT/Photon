@@ -86,12 +86,12 @@ final class Attachments {
         var cancelled=new java.util.concurrent.atomic.AtomicBoolean();
         busy.setOnCloseRequest(e->cancelled.set(true));busy.show();
         List<Path> targets=new ArrayList<>();
-        String account=w.account();
+        String account=w.account();Path directory=a.media;
         a.work.execute(()->{
             try{
                 long total=files.stream().mapToLong(File::length).sum(),done=0;byte[] bytes=new byte[65536];
                 for(File file:files){
-                    Path path=a.media.resolve(UUID.randomUUID()+".bin");targets.add(path);
+                    Path path=directory.resolve(UUID.randomUUID()+".bin");targets.add(path);
                     try(var input=Files.newInputStream(file.toPath());var out=Files.newOutputStream(path,StandardOpenOption.CREATE_NEW)){
                         int n;while((n=input.read(bytes))!=-1){
                             if(cancelled.get()||Thread.interrupted())throw new InterruptedIOException();

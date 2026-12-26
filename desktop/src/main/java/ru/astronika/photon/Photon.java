@@ -20,7 +20,8 @@ import javafx.embed.swing.SwingFXUtils;
 
 public final class Photon extends Application {
     Workspace w;
-    Database db;
+    Workspace.Store db;
+    Path mediaRoot;
     WorkspaceWriter writer;
     final BorderPane root=new BorderPane();
     final ExecutorService io=Executors.newSingleThreadExecutor();
@@ -93,9 +94,11 @@ public final class Photon extends Application {
     }
     public void start(Stage window)throws Exception{
         stage=window;
-        db=new Database(smoke?Files.createTempDirectory("photon").resolve("test.db"):Path.of(System.getProperty("user.home"),".photon","mock.db"));
+        Path base=smoke?Files.createTempDirectory("photon"):Path.of(System.getProperty("user.home"),".photon");
+        db=new ProfileStore(new Database(base.resolve("mock.db")),id->new Database(base.resolve("profile-"+id+".db")));
         w=new Workspace(db.read());if(w.number("panelWidth")>0)panelWidth=w.number("panelWidth");
-        media=Files.createDirectories(smoke?Files.createTempDirectory("photon-media"):Path.of(System.getProperty("user.home"),".photon","media"));
+        mediaRoot=Files.createDirectories(base.resolve("media"));
+        ProfileStore.migrateMedia(w,mediaRoot.toFile());media=ProfileStore.directory(mediaRoot.toFile(),w.account()).toPath();
         w.onUnusedAudio(key->{
             if(key.matches("voice-[0-9]+[.]wav")){
                 if(clip!=null){clip.close();clip=null;}
@@ -212,6 +215,10 @@ public final class Photon extends Application {
         root.setLeft(left);
     }
     void resetAccount(){
+        try{media=ProfileStore.directory(mediaRoot.toFile(),w.account()).toPath();}
+        catch(java.io.IOException e){info("Не удалось открыть хранилище",e.getMessage());stage.close();return;}
+        emoji.clearCache();
+        panelWidth=w.number("panelWidth")>0?w.number("panelWidth"):294;
         if(clip!=null){clip.close();clip=null;}
         panels.live.disconnect();prev.clear();next.clear();lastChat="";tab=query=call="";archive=false;server="";panels.stack.clear();home();
     }
@@ -342,7 +349,7 @@ public final class Photon extends Application {
         var items=menu.getItems();
         items.add(emoji.strip(menu,i));
         if(!c.equals("saved")&&!w.d.feed(c))items.add(action("reply","Ответить",()->w.d.reply(c,i,"")));
-        items.add(action("copy","Копировать",()->copy(w.title(i))));
+        if(!w.flag("noCopy."+w.d.root(w.get("origin."+i))))items.add(action("copy","Копировать",()->copy(w.title(i))));
         items.add(action("bookmark",w.list("saved").contains(i)?"Убрать из избранного":"В избранное",()->w.d.mark(i,!w.list("saved").contains(i))));
         if(c.equals("saved")){
             Menu tags=new Menu("Метки");for(String k:w.list("tags"))tags.getItems().add(act((w.list("tags."+i).contains(k)?"✓ ":"")+w.title(k),()->w.flip("tags."+i,k)));
@@ -389,6 +396,13 @@ public final class Photon extends Application {
         if(!w.get("audio."+i).isEmpty())line.getChildren().add(0,icon("play","Воспроизвести / остановить",()->Voice.play(this,w.get("audio."+i))));
         if(!w.get("video."+i).isEmpty())line.getChildren().add(0,icon("video","Смотреть кружок",()->Player.open(this,w.get("video."+i),true)));
         if(w.title(i).length()>70){line.getChildren().remove(meta);box.getChildren().addAll(line,meta);}else box.getChildren().add(line);
+        String contact=w.get("contact."+i);
+        if(!contact.isEmpty()&&w.d.visible(contact))box.getChildren().add(item("user_round","Контакт",()->panels.show(()->pages.contact(contact))));
+        for(String choice:w.list("options."+i)){
+            boolean voted=choice.equals(w.get("vote."+i));
+            Button option=btn((voted?"✓   ":"○   ")+w.title(choice),()->panels.guard(()->{Poll.vote(w,i,choice);save();history.refresh();}));
+            option.setDisable(w.flag("pollClosed."+i));option.setWrapText(true);option.setMaxWidth(320);box.getChildren().add(option);
+        }
         String thread=w.get("thread."+i);
         if(!thread.isEmpty()||w.get("type."+w.get("origin."+i)).equals("Канал"))
             box.getChildren().add(btn("Обсуждение   "+w.list("history."+thread).size()+"   "+w.time(w.last(thread),"HH:mm"),()->panels.guard(()->go(w.d.thread(i),""))));
@@ -538,7 +552,11 @@ public final class Photon extends Application {
             });
             area.setOnDragOver(e->{if(e.getDragboard().hasFiles())e.acceptTransferModes(TransferMode.COPY);});
             area.setOnDragDropped(e->{var files=new ArrayList<>(e.getDragboard().getFiles());e.setDropCompleted(true);Platform.runLater(()->attachments.preview(c,files,""));});
-            Button attachment=icon("paperclip","Прикрепить файлы",()->attachments.choose(c,""));
+            Button attachment=menu("paperclip","Прикрепить",()->{
+                MenuItem files=new MenuItem("Файлы, фото и видео"),other=new MenuItem("Опрос или контакт");
+                files.setOnAction(e->attachments.choose(c,""));other.setOnAction(e->panels.show(()->pages.attachments(c)));
+                return new ContextMenu(files,other);
+            });
             Button smiles=icon("smile","Эмодзи, стикеры и GIF",()->emoji.pick(null));
             HBox compose=cls(row(attachment,field,smiles),"compose");
             voice=new Voice(this,c,compose);

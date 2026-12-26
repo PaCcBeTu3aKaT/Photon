@@ -88,7 +88,7 @@ class CircleCapture(private val activity:ComponentActivity,private val model:Wor
                 val recorder=androidx.camera.video.Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.SD)).build()
                 val capture=VideoCapture.withOutput(recorder)
                 service.bindToLifecycle(activity,lens,preview,capture)
-                val path=File.createTempFile("circle-",".mp4",activity.filesDir);file=path
+                val path=File.createTempFile("circle-",".mp4",ProfileStore.directory(activity.filesDir,model.account()));file=path
                 var request=recorder.prepareRecording(activity,FileOutputOptions.Builder(path).build())
                 if(audio)request=request.withAudioEnabled()
                 var paused=false

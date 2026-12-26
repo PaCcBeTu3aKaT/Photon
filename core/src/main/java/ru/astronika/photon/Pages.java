@@ -12,6 +12,7 @@ public class Pages {
         void confirm(String question,Runnable yes);
         void open(String c,String m);
         void export(String file,String text);
+        void archive(SavedExport archive);
         void copy(String text);
         void refresh();
         void close();
@@ -223,13 +224,15 @@ public class Pages {
                 return tag.add("Удалить метку",()->ui.confirm("Записи останутся в избранном",()->{d.mergeTag(t,"");ui.close();}));
             });
         }
+        p.add("Экспорт с вложениями · ZIP",()->ui.archive(new SavedExport(w)));
+        p.note("Учитываются текущие фильтры. Материалы с запретом копирования пропускаются.");
         p.add("Экспорт выборки · Markdown",()->ui.export("Photon.md",markdown(d.saved())));
         p.add("Экспорт выборки · JSON",()->ui.export("Photon.json",json(d.saved())));
         return p;
     }
     String markdown(List<String> ids){
         StringBuilder text=new StringBuilder();
-        for(String m:ids)if(d.accessible(m))text.append("## ").append(d.path(w.get("origin."+m))).append(" · ").append(w.time(m,"dd.MM.yyyy HH:mm"))
+        for(String m:ids)if(d.accessible(m)&&!w.flag("noCopy."+d.root(w.get("origin."+m))))text.append("## ").append(d.path(w.get("origin."+m))).append(" · ").append(w.time(m,"dd.MM.yyyy HH:mm"))
             .append("\n\n").append(w.title(m)).append("\n\n").append(w.get("note."+m)).append("\n\n");
         return text.toString();
     }
@@ -243,7 +246,7 @@ public class Pages {
     }
     String json(List<String> ids){
         List<String> rows=new ArrayList<>();
-        for(String m:ids)if(d.accessible(m)){
+        for(String m:ids)if(d.accessible(m)&&!w.flag("noCopy."+d.root(w.get("origin."+m)))){
             List<String> tags=new ArrayList<>();
             for(String id:w.list("tags."+m))tags.add(escape(w.title(id)));
             rows.add("{\"id\":"+escape(m)+",\"source\":"+escape(d.path(w.get("origin."+m)))+",\"text\":"+escape(w.title(m))+
@@ -254,9 +257,10 @@ public class Pages {
     public Page selection(List<String> ids){
         Page p=page("Выбрано  "+ids.size());
         List<String> ordered=new ArrayList<>(ids);ordered.removeIf(m->!d.accessible(m));ordered.sort(d.byTime());
-        p.add("Копировать",()->{List<String> text=new ArrayList<>();for(String m:ordered)text.add(w.title(m));ui.copy(String.join("\n",text));});
+        boolean canCopy=true;for(String m:ordered)if(w.flag("noCopy."+d.root(w.get("origin."+m))))canCopy=false;
+        if(canCopy)p.add("Копировать",()->{List<String> text=new ArrayList<>();for(String m:ordered)text.add(w.title(m));ui.copy(String.join("\n",text));});
         p.add("В избранное",()->{for(String m:ordered)d.mark(m,true);ui.close();});
-        sub(p,"Переслать",()->list("Куда",w.list("chats"),c->{
+        if(canCopy)sub(p,"Переслать",()->list("Куда",w.list("chats"),c->{
             if(!d.writable(c))throw new IllegalArgumentException("Чат недоступен");
             for(String m:ordered)w.forward(m,c);ui.close();
         }));
@@ -268,10 +272,28 @@ public class Pages {
             for(String m:ordered)w.delete(m);ui.close();
         }));
     }
+    public Page attachments(String c){
+        Page p=page("Вложения");
+        p.add("Опрос",()->ui.input("Вопрос и варианты с новой строки","",text->{
+            String id=Poll.create(w,c,text);ui.open(c,id);
+        }));
+        sub(p,"Поделиться контактом",()->{
+            Page choose=page("Контакты");
+            for(String person:w.list("chats"))if(w.get("type."+person).equals("Контакт")&&d.visible(person)&&!w.flag("removed."+person)&&!w.get("handle."+person).isEmpty()){
+                String handle=w.get("handle."+person);
+                choose.add(handle,()->ui.confirm("Отправить только публичный адрес "+handle+"?",()->{
+                    String id=w.append(c,"Я",handle,false);w.set("contact."+id,person);ui.open(c,id);
+                }));
+            }
+            return choose;
+        });
+        return p;
+    }
     public Page message(String m){
         if(!d.accessible(m))return page("Недоступно");
         String c=w.get("origin."+m);
         Page p=page(summary(m));p.add("К оригиналу",()->ui.open(c,m));
+        if(!w.list("options."+m).isEmpty()&&w.get("author."+m).equals("Я"))toggle(p,"Закрыть опрос","pollClosed."+m);
         p.add("Копировать ссылку",()->ui.copy("photon://message/"+c+"/"+m));
         if(d.writable(c)){
             p.add("Открыть обсуждение",()->ui.open(d.thread(m),""));

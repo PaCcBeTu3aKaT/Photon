@@ -89,6 +89,23 @@ final class FxPages implements Pages.Host {
         dialog.setResultConverter(b->b==ButtonType.OK?t.getText():null);
         dialog.showAndWait().ifPresent(s->guard(()->done.accept(s)));
     }
+    public void archive(SavedExport archive){
+        FileChooser picker=new FileChooser();picker.setInitialFileName("Photon-saved.zip");
+        var target=picker.showSaveDialog(a.stage);if(target==null)return;
+        Path directory=a.media;
+        a.work.execute(()->{
+            Path tmp=null;
+            try{
+                tmp=Files.createTempFile(target.toPath().toAbsolutePath().getParent(),".photon",".part");
+                archive.write(directory,Files.newOutputStream(tmp));
+                Files.move(tmp,target.toPath(),StandardCopyOption.REPLACE_EXISTING);
+                Platform.runLater(()->a.info("Экспорт","Архив сохранён"));
+            }catch(Exception e){
+                try{if(tmp!=null)Files.deleteIfExists(tmp);}catch(Exception ignored){}
+                Platform.runLater(()->a.info("Экспорт",e.toString()));
+            }
+        });
+    }
     public void export(String file,String text){
         FileChooser picker=new FileChooser();picker.setInitialFileName(file);
         var target=picker.showSaveDialog(a.stage);if(target==null)return;
