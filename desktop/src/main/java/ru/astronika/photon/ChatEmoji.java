@@ -33,6 +33,24 @@ final class ChatEmoji {
         v.setFitWidth(size);v.setFitHeight(size);v.setPreserveRatio(true);
         return v;
     }
+    private static final java.util.regex.Pattern CLUSTER=java.util.regex.Pattern.compile("\\X");
+    Region text(String value){
+        var matches=CLUSTER.matcher(value);
+        int start=0;
+        var flow=new javafx.scene.text.TextFlow();
+        while(matches.find()){
+            String key=matches.group();
+            if(Emoji.index(key)<0)continue;
+            if(matches.start()>start)flow.getChildren().add(new javafx.scene.text.Text(value.substring(start,matches.start())));
+            flow.getChildren().add(picture(key,w.flag("large")?20:18));
+            start=matches.end();
+        }
+        if(start==0){
+            Label plain=app.label(value);plain.setWrapText(true);return plain;
+        }
+        if(start<value.length())flow.getChildren().add(new javafx.scene.text.Text(value.substring(start)));
+        return app.cls(flow,"emoji-text");
+    }
     Button tile(String key,Runnable action){
         Button b=app.cls(app.btn("",action),"emoji");
         b.setGraphic(picture(key,23));b.setAccessibleText(Emoji.label(w,key));
@@ -82,14 +100,17 @@ final class ChatEmoji {
         Dialog<Void> dialog=new Dialog<>();app.style(dialog);dialog.setTitle(msg==null?"Эмодзи":"Реакции");
         dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
         TextField search=new TextField();search.setPromptText("Поиск по названию или эмодзи");
-        ComboBox<String> group=new ComboBox<>();group.getItems().addAll(Emoji.categories);group.setValue("Все");
+        ComboBox<String> group=new ComboBox<>();group.getItems().addAll(Emoji.categories);
+        if(msg==null)group.getItems().remove("Мои");
+        group.setValue("Все");
         GridPane grid=new GridPane();grid.setVgap(2);grid.setHgap(2);
         int[] page={0};
         Label position=app.dim("");
         Button back=app.btn("‹",()->{}),next=app.btn("›",()->{});
-        Button add=app.btn("Добавить свой",()->importEmoji(group));
+        Button add=app.btn("Добавить свой",()->{});
         Runnable refresh=()->{
             List<String> list=Emoji.find(w,group.getValue(),search.getText());
+            if(msg==null)list.removeIf(Emoji::custom);
             grid.getChildren().clear();
             int start=page[0]*80;
             for(int i=start;i<Math.min(start+80,list.size());i++){
@@ -111,11 +132,9 @@ final class ChatEmoji {
         search.textProperty().addListener((o,a,b)->{page[0]=0;refresh.run();});
         back.setOnAction(e->{page[0]--;refresh.run();});next.setOnAction(e->{page[0]++;refresh.run();});
         add.setOnAction(e->{importEmoji(group);search.clear();page[0]=0;refresh.run();});
-        if(msg==null){group.getItems().remove("Мои");group.getItems().remove("Все");}
         grid.setMinSize(356,286);
         VBox body=app.col(search,app.row(group,app.gap(),add),grid,app.row(back,position,app.gap(),next),app.dim("ПКМ по эмодзи добавляет его в быстрые реакции"));
         add.setVisible(msg!=null);add.setManaged(msg!=null);
-        if(msg==null)group.setValue("Смайлы и эмоции");
         refresh.run();dialog.getDialogPane().setContent(body);dialog.showAndWait();
     }
     private void importEmoji(ComboBox<String> group){

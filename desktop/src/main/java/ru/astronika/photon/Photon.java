@@ -248,7 +248,7 @@ public final class Photon extends Application {
         if(flat||(!own&&!w.get("type."+c).equals("Контакт")))box.getChildren().add(cls(label(w.get("author."+i)),"signal"));
         String ref=w.get("reply."+i);
         if(!ref.isEmpty())box.getChildren().add(cls(dim(w.title(ref).isEmpty()?"Сообщение удалено":w.title(ref)),"reply"));
-        Label t=label(w.title(i));t.setWrapText(true);t.setMaxWidth(380);t.setMinWidth(0);
+        Region t=emoji.text(w.title(i));t.setMaxWidth(380);t.setMinWidth(0);
         Label meta=dim((w.list("saved").contains(i)?"★  ":"")+w.time(i,"HH:mm")+(own?"  ✓":""));
         meta.setMinWidth(Region.USE_PREF_SIZE);meta.setTooltip(new Tooltip(w.time(i,"dd.MM.yyyy HH:mm")));
         HBox line=row(t,meta);line.setAlignment(Pos.BOTTOM_LEFT);
@@ -285,13 +285,15 @@ public final class Photon extends Application {
         if(root.getRight()!=null){root.setRight(null);return;}
         VBox v=cls(col(),"details");v.setPrefWidth(root.getWidth()<1050||hide?panelWidth:Math.min(panelWidth,root.getWidth()-740));v.setMinWidth(230);
         v.setSpacing(12);
-        Button avatar=badge(name(c),name(c),()->rename(c));avatar.setPrefSize(66,66);
+        Button avatar=badge(name(c),"Переименовать",()->rename(c));avatar.setPrefSize(66,66);
         VBox who=col(avatar,title(name(c)));who.setAlignment(Pos.CENTER);
         if(!w.get("handle."+c).isEmpty())who.getChildren().add(dim(w.get("handle."+c)));
         else if(!server.isEmpty())who.getChildren().add(dim(w.title(server)));
         VBox content=col(who);
         Label bio=label(w.get("bio."+c));bio.setWrapText(true);
         if(!bio.getText().isBlank())content.getChildren().add(bio);
+        if(w.get("type."+c).equals("Контакт")&&!w.flag("blocked."+c))
+            content.getChildren().add(item("phone","Позвонить · макет",()->{call=name(c);draw();}));
         content.getChildren().addAll(option("Без уведомлений","quiet."+c),item("search","Поиск в переписке",this::find),new Separator());
         for(String section:new String[]{"Файлы","Ссылки","Голосовые","Кружочки"}){
             List<String> ids=w.section(c,section);
@@ -408,7 +410,7 @@ public final class Photon extends Application {
         try{
             int n=0;
             for(String screen:new String[]{"chat","profile","server","saved","settings","light","record"}){
-                if(screen.equals("profile")){w.toggle("phosphor");details(current());}
+                if(screen.equals("profile")){w.toggle("phosphor");draw();details(current());}
                 if(screen.equals("record")){w.toggle("videoMode");draw();voice.begin();}
                 if(screen.equals("server"))enter(w.list("servers").get(0));
                 if(screen.equals("saved")){home();open("saved");}
@@ -416,6 +418,18 @@ public final class Photon extends Application {
                 if(screen.equals("light")){w.toggle("light");home();}
                 root.applyCss();root.layout();
                 ImageIO.write(SwingFXUtils.fromFXImage(root.snapshot(null,null),null),"png",new File("build/"+screen+".png"));
+                if(screen.equals("chat")){
+                    String msg=w.last(current());
+                    ContextMenu menu=actions(current(),msg,false);
+                    menu.show(history,Side.TOP,0,0);
+                    Parent holder=menu.getScene().getRoot();
+                    holder.applyCss();holder.layout();
+                    ImageIO.write(SwingFXUtils.fromFXImage(holder.snapshot(null,null),null),"png",new File("build/menu.png"));
+                    HBox strip=(HBox)((CustomMenuItem)menu.getItems().get(0)).getContent();
+                    ((Button)strip.getChildren().get(0)).fire();
+                    if(!w.actors(msg,w.quick().get(0)).contains("Я"))throw new AssertionError("Reaction missing");
+                    emoji.toggle(msg,w.quick().get(0));
+                }
                 n++;
             }
             voice.discard();

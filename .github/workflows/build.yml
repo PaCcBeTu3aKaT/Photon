@@ -61,6 +61,8 @@ jobs:
               lipo $binary -verify_arch $arch
               if ($LASTEXITCODE -ne 0) { throw "Unexpected architecture for $binary" }
             }
+            /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Фотон использует микрофон для записи голосовых сообщений." out/Photon.app/Contents/Info.plist
+            if ($LASTEXITCODE -ne 0) { throw "Cannot add microphone usage description" }
             codesign --force --deep --sign - out/Photon.app
             if ($LASTEXITCODE -ne 0) { exit 1 }
             codesign --verify --deep --strict out/Photon.app
@@ -94,6 +96,10 @@ jobs:
           mkdir dist
           apk="dist/Photon-$TAG-Android.apk"
           tools="$ANDROID_HOME/build-tools/35.0.0"
+          unzip -p "$apk" icons.png > "$RUNNER_TEMP/icons.png"
+          unzip -p "$apk" emoji.tsv > "$RUNNER_TEMP/emoji.tsv"
+          cmp core/src/main/resources/icons.png "$RUNNER_TEMP/icons.png"
+          cmp core/src/main/resources/emoji.tsv "$RUNNER_TEMP/emoji.tsv"
           key="$RUNNER_TEMP/preview.jks"
           export PASS=$(openssl rand -hex 24)
           keytool -genkeypair -keystore "$key" -alias preview -storepass:env PASS -keypass:env PASS -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=Photon Preview"

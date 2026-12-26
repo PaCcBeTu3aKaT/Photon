@@ -195,7 +195,7 @@ class MainActivity : Activity() {
         if(screen=="list")h.addView(icon(R.drawable.ic_plus,"Создать"){create()})
         if(contact&&!model.flag("blocked.$chat")&&(!model.flag("always")||resources.configuration.screenWidthDp>=400))h.addView(icon(R.drawable.ic_phone,"Макет звонка"){call=if(call=="")title else "";draw()})
         if(screen=="chat")h.addView(icon(R.drawable.ic_search,"Поиск"){findMessages()})
-        if(contact)h.addView(icon(R.drawable.ic_ellipsis,"Действия с чатом"){chatMenu()}.apply{this.tag="chatMenu"})
+        if(contact)h.addView(icon(R.drawable.ic_ellipsis,"Действия с чатом"){}.apply{setOnClickListener{chatMenu(it)}})
         v.addView(h)
         if(call!="")v.addView(text("Макет звонка · $call   ×",13){call="";draw()}.apply{background=shape(accent)})
         when(screen){
@@ -310,6 +310,8 @@ class MainActivity : Activity() {
         content.addView(text(if(model.flag("quiet.$chat"))"Включить уведомления" else "Выключить уведомления"){
             model.toggle("quiet.$chat");draw()
         })
+        if(model.get("type.$chat")=="Контакт"&&!model.flag("blocked.$chat"))
+            content.addView(text("Позвонить · макет"){call=model.title(chat);screen="chat";draw()})
         content.addView(text("Поиск в переписке"){findMessages()})
         for(section in listOf("Файлы","Ссылки","Голосовые","Кружочки")){
             val ids=model.section(chat,section)
@@ -322,7 +324,7 @@ class MainActivity : Activity() {
         v.scrolling(content)
     }
     private fun findMessages(){ask("Текст, автор или дд.мм.гггг",filter){filter=it;screen="chat";restoreY=null}}
-    private fun chatMenu(){
+    private fun chatMenu(anchor:View){
         val items=linkedMapOf<String,()->Unit>()
         items[if(model.flag("quiet.$chat"))"Включить уведомления" else "Выключить уведомления"]={model.toggle("quiet.$chat")}
         items["Выбрать сообщения"]={selecting=true}
@@ -332,7 +334,7 @@ class MainActivity : Activity() {
             items[if(model.flag("blocked.$chat"))"Разблокировать" else "Заблокировать"]={model.toggle("blocked.$chat")}
         items["Очистить историю"]={confirm("Удалить историю и сохранённые ссылки на сообщения?"){model.clearChat(chat)}}
         if(server=="")items["Удалить чат"]={confirm("Удалить чат вместе с историей?"){model.removeChat(chat);screen="list"}}
-        val menu=PopupMenu(this,findViewById<View>(android.R.id.content).findViewWithTag<View>("chatMenu"))
+        val menu=PopupMenu(this,anchor)
         for((title,action) in items)menu.menu.add(title).setOnMenuItemClickListener{remember();action();draw();true}
         menu.show()
     }
@@ -461,7 +463,7 @@ class MainActivity : Activity() {
         }catch(e:Exception){player?.release();player=null;toast("Запись недоступна")}
     }
     private fun messages(v:LinearLayout){
-        if(model.flag("wall.$chat"))v.setBackgroundColor(panel)
+        if(model.flag("wall.$chat"))v.background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(bg,accent))
         if(filter!="")v.addView(text("×   Поиск · $filter",14){filter="";draw()})
         if(chat=="saved")tabs(v,"tags",tag){tag=it}
         val pinned=model.get("pinned.$chat")

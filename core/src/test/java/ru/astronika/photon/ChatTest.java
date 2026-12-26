@@ -35,4 +35,14 @@ class ChatTest {
         assertTrue(w.section(other,"Голосовые").contains(copy));
         assertTrue(Emoji.find(w,"Все","сердце").contains("❤️"));
     }
+    @Test void removeAudioAfterLastReference() throws Exception {
+        Workspace w=new Workspace(null);
+        java.util.List<String> deleted=new java.util.ArrayList<>();
+        w.onUnusedAudio(deleted::add);
+        String msg=w.send(w.get("current"),"Я","Голосовое");
+        w.set("audio."+msg,"voice-42.wav");
+        String copy=w.forward(msg,w.list("chats").get(1));
+        w.delete(msg);assertTrue(deleted.isEmpty());
+        w.delete(copy);assertEquals(java.util.List.of("voice-42.wav"),deleted);
+    }
 }

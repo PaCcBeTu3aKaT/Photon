@@ -51,3 +51,4 @@
 .combo-box .list-cell { -fx-text-fill:-ink; -fx-padding:4; -fx-background-color:-surface; }
 .combo-box .list-cell:hover { -fx-background-color:-select; }
 .recording-background:disabled, .recording-background .label:disabled, .recording-background .list-cell:disabled { -fx-opacity:1; }
+.emoji-text Text { -fx-fill:-ink; }

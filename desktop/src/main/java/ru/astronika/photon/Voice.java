@@ -5,7 +5,7 @@ import java.nio.file.*;
 import javax.sound.sampled.*;
 import javafx.application.Platform;
 import javafx.animation.*;
-import javafx.geometry.Pos;
+
 import javafx.scene.control.*;
 import javafx.scene.input.*;
 import javafx.scene.layout.*;
@@ -33,7 +33,6 @@ final class Voice {
         clock.getKeyFrames().add(new KeyFrame(Duration.millis(250),e->{
             timer.setText(duration());
             if(error!=null){discard();app.info("Запись",error.getMessage());}
-            else if(seconds()>=300)finish();
         }));
         clock.setCycleCount(Animation.INDEFINITE);
         update();
@@ -62,6 +61,7 @@ final class Voice {
         locked=true;pressed=false;error=null;
         if(!video){
             try{
+                if(app.clip!=null){app.clip.close();app.clip=null;}
                 AudioFormat format=new AudioFormat(16000,16,1,true,false);
                 line=AudioSystem.getTargetDataLine(format);
                 line.open(format);
@@ -79,7 +79,7 @@ final class Voice {
         }
         started=System.nanoTime();timer.setText("00:00");clock.playFromStart();
         Button cancel=app.cls(app.btn("Отменить",this::confirm),"danger");
-        HBox bar=app.row(app.cls(app.label("●"),"danger"),timer,app.dim(video?"Кружок · макет":""),app.gap(),app.icon("send","Отправить запись",this::finish));
+        HBox bar=app.row(app.cls(app.label("●"),"danger"),timer,app.dim(video?"Макет":""),app.gap(),app.icon("send","Отправить запись",this::finish));
         StackPane recording=new StackPane(bar,cancel);HBox.setHgrow(recording,Priority.ALWAYS);
         compose.getChildren().setAll(recording);
         app.root.setRight(null);app.root.getLeft().setDisable(true);
@@ -92,7 +92,7 @@ final class Voice {
         if(app.confirm("Удалить запись?","Удалить"))discard();
     }
     private void closeLine(){
-        if(line!=null){line.stop();line.close();line=null;}
+        if(line!=null){if(line.isOpen())line.stop();line.close();line=null;}
         if(writer!=null){
             try{writer.join(1200);if(writer.isAlive())error=new IOException("Не удалось завершить запись");}
             catch(InterruptedException ex){Thread.currentThread().interrupt();error=ex;}
