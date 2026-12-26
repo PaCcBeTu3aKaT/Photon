@@ -47,9 +47,36 @@ public final class Photon extends Application {
     String lastChat="";
     final javafx.animation.Timeline scheduler=new javafx.animation.Timeline();
     boolean historyMove,forced,clean;
+    final Map<String,ConversationPane> windows=new HashMap<>();
+    Button mainReply;
+    void detach(String c){
+        if(!w.d.visible(c)||w.d.feed(c))return;
+        if(!windows.containsKey(c)){
+            ConversationPane view=new ConversationPane(this,c);
+            windows.put(c,view);view.showWindow();
+        }
+        windows.get(c).focus();
+    }
+    void discuss(String m){
+        String c=w.d.thread(m);if(!w.d.visible(c))return;
+        panels.stack.clear();w.d.read(c);save();
+        if(history!=null)history.refresh();
+        root.setRight(new ConversationPane(this,c));layoutPanels();
+    }
+    void syncDraft(String c){
+        if(windows.containsKey(c))windows.get(c).sync();
+        if(root.getRight() instanceof ConversationPane pane&&pane.chat.equals(c))pane.sync();
+        if(current().equals(c)&&page.isEmpty()&&field!=null&&field.getScene()!=null){
+            String draft=w.get("draft."+c);
+            if(!draft.equals(field.getText()))field.setText(draft);
+            if(mainReply!=null){
+                mainReply.setManaged(w.d.accessible(w.get("reply."+c)));mainReply.setVisible(mainReply.isManaged());
+                mainReply.setText("   ×   Ответ   "+w.d.quote(c));
+            }
+        }
+    }
     void go(String c,String m){
         if(!w.d.visible(c)||!m.isEmpty()&&!w.d.accessible(m))return;
-        if(!historyMove&&!lastChat.isEmpty()&&!lastChat.equals(c)){prev.push(lastChat);next.clear();}
         server=w.d.server(c);open(c);
         if(!m.isEmpty())jump(m);
     }
@@ -159,7 +186,7 @@ public final class Photon extends Application {
         TextInputDialog d=new TextInputDialog(initial);d.setTitle(t);style(d);d.setContentText(t);
         d.showAndWait().map(String::trim).filter(x->!x.isEmpty()).ifPresent(x->{done.accept(x);change();});
     }
-    MenuItem act(String name,Runnable r){MenuItem m=new MenuItem(name);m.setOnAction(e->panels.guard(()->{r.run();if(root.getRight() instanceof ScrollPane)save();else change();}));return m;}
+    MenuItem act(String name,Runnable r){MenuItem m=new MenuItem(name);m.setOnAction(e->panels.guard(()->{r.run();if(root.getRight() instanceof ScrollPane||root.getRight() instanceof ConversationPane)save();else change();}));return m;}
     ContextMenu popup(Node n,MenuItem... a){ContextMenu c=new ContextMenu(a);n.setOnContextMenuRequested(e->{c.show(n,e.getScreenX(),e.getScreenY());e.consume();});return c;}
     Button menu(String icon,String name,Supplier<ContextMenu> maker){
         Button b=icon(icon,name,()->{});b.setOnAction(e->maker.get().show(b,Side.BOTTOM,0,0));return b;
@@ -185,7 +212,8 @@ public final class Photon extends Application {
         open(c);
     }
     void draw(){
-        root.setRight(null);
+        root.setRight(null);mainReply=null;field=null;
+        for(var pane:List.copyOf(windows.values()))pane.refresh();
         root.getStyleClass().remove("light");if(w.flag("light"))cls(root,"light");
         root.setStyle("-fx-font-size:"+(w.flag("large")?16:14)+"px;");
         layoutPanels();root.setCenter(page.isEmpty()?conversation():settings());
@@ -210,6 +238,7 @@ public final class Photon extends Application {
         root.setLeft(left);
     }
     void resetAccount(){
+        for(var pane:List.copyOf(windows.values()))pane.close();
         try{media=ProfileStore.directory(mediaRoot.toFile(),w.account()).toPath();}
         catch(java.io.IOException e){info("Не удалось открыть хранилище",e.getMessage());stage.close();return;}
         emoji.clearCache();
@@ -375,7 +404,7 @@ public final class Photon extends Application {
         }else if(!w.d.feed(c))items.add(action("pin",w.pins(c).contains(i)?"Открепить":"Закрепить",()->w.pin(i)));
         Menu forward=new Menu("Переслать",symbol("forward",16));for(String d:w.list("chats"))forward.getItems().add(act(w.title(d),()->w.forward(i,d)));
         if(!w.flag("noCopy."+w.d.root(w.get("origin."+i))))items.add(forward);
-        if(w.d.writable(w.get("origin."+i)))items.add(action("hash","Обсудить",()->go(w.d.thread(i),"")));
+        if(w.d.writable(w.get("origin."+i)))items.add(action("hash","Обсудить",()->discuss(i)));
         items.add(action("ellipsis","Ещё",()->panels.show(()->pages.message(i))));
         items.add(action("circle_check","Выбрать",()->{selecting=true;selected.add(i);}));
         if(own&&!c.equals("saved")&&w.get("audio."+i).isEmpty()&&!w.flag("circle."+i))
@@ -425,7 +454,7 @@ public final class Photon extends Application {
         }
         String thread=w.get("thread."+i);
         if(!thread.isEmpty()||w.get("type."+w.get("origin."+i)).equals("Канал"))
-            box.getChildren().add(btn("Обсуждение   "+w.list("history."+thread).size()+"   "+w.time(w.last(thread),"HH:mm"),()->panels.guard(()->go(w.d.thread(i),""))));
+            box.getChildren().add(btn("Обсуждение   "+w.list("history."+thread).size()+"   "+w.time(w.last(thread),"HH:mm"),()->panels.guard(()->discuss(i))));
         if(c.equals("saved")&&!w.get("note."+i).isEmpty())box.getChildren().add(dim(w.get("note."+i)));
         if(!w.reactions(i).isEmpty())box.getChildren().add(emoji.reactions(i));
         if(c.equals("saved"))for(String k:w.list("tags."+i))box.getChildren().add(dim("#"+w.title(k)));
@@ -439,6 +468,7 @@ public final class Photon extends Application {
     }
     ContextMenu chatMenu(String c){
         ContextMenu menu=new ContextMenu(
+            action("panel_left","Открыть в отдельном окне",()->detach(c)),
             action("settings","Управление и обсуждения",()->panels.show(()->pages.chat(c))),
             action("bell",w.flag("quiet."+c)?"Включить уведомления":"Отключить уведомления",()->w.toggle("quiet."+c)),
             action("circle_check","Выбрать сообщения",()->selecting=true),
@@ -555,13 +585,14 @@ public final class Photon extends Application {
         if(w.flag("blocked."+c)){
             area.getChildren().add(btn("Разблокировать",()->{w.toggle("blocked."+c);change();}));
         }else if(w.d.writable(c)){
-            String reply=w.get("reply."+c);
-            if(!reply.isEmpty())area.getChildren().add(btn("   ×   Ответ   "+w.title(reply),()->{w.set("reply."+c,"");change();}));
+            mainReply=btn("   ×   Ответ   "+w.d.quote(c),()->{w.set("reply."+c,"");w.set("quote."+c,"");syncDraft(c);save();});
+            mainReply.setManaged(w.d.accessible(w.get("reply."+c)));mainReply.setVisible(mainReply.isManaged());
+            area.getChildren().add(mainReply);
             field=new TextArea(w.get("draft."+c));field.setPrefColumnCount(12);field.setPrefRowCount(1);field.setWrapText(true);
             field.setMinWidth(40);field.setMaxHeight(148);
             field.textProperty().addListener((o,old,t)->field.setPrefRowCount(Math.min(5,t.split("\n",-1).length+t.length()/68)));
             field.setPromptText(saved?"Добавить заметку":"Написать сообщение…");HBox.setHgrow(field,Priority.ALWAYS);
-            field.textProperty().addListener((o,a,b)->{w.set("draft."+c,b);delay.playFromStart();});
+            field.textProperty().addListener((o,a,b)->{w.set("draft."+c,b);syncDraft(c);delay.playFromStart();});
             Runnable submit=()->{if(field.getText().isBlank())return;w.set("anchor."+c,"");String i=w.send(c,"Я",field.getText());w.set("silent."+i,w.get("silent."+c));if(saved)w.add("saved",i);filter=tag="";change();field.requestFocus();};
             field.addEventHandler(javafx.event.ActionEvent.ACTION,e->submit.run());
             field.addEventFilter(KeyEvent.KEY_PRESSED,e->{
@@ -630,7 +661,26 @@ public final class Photon extends Application {
     void test(){
         try{
             int n=0;
-            for(String screen:new String[]{"chat","profile","server","saved","settings","light","record"}){
+            for(String screen:new String[]{"chat","profile","server","saved","settings","light","record","discussion","studio"}){
+                if(screen.equals("discussion")){
+                    w.toggle("light");home();
+                    String post=w.d.posts("feed").get(0);String channel=w.get("origin."+post);
+                    go(channel,post);field.setText("Черновик поста");
+                    String topic=w.d.thread(post),first=w.send(topic,"Александр","Когда будет следующий выпуск?");
+                    discuss(post);
+                    ConversationPane pane=(ConversationPane)root.getRight();
+                    w.d.reply(topic,first,"");pane.input.setText("Планируем в пятницу");pane.send();
+                    if(!current().equals(channel)||!field.getText().equals("Черновик поста")||!first.equals(w.get("reply."+w.last(topic))))throw new AssertionError("Wrong reply target");
+                    detach(channel);var other=windows.get(channel);
+                    other.input.setText("Проверка двух окон");
+                    if(!field.getText().equals(other.input.getText()))throw new AssertionError("Draft desynchronized");
+                    other.close();
+                    if(!windows.isEmpty())throw new AssertionError("Window leak");
+                }
+                if(screen.equals("studio")){
+                    String id=pages.ed.draft(current(),"Выпуск 2","Тест **разметки**");
+                    panels.show(()->pages.draft(id));
+                }
                 if(screen.equals("profile")){w.toggle("phosphor");draw();details(current());}
                 if(screen.equals("record")){w.toggle("videoMode");draw();}
                 if(screen.equals("server"))enter(w.list("servers").get(0));
@@ -653,7 +703,7 @@ public final class Photon extends Application {
                 }
                 n++;
             }
-            voice.discard();
+            voice.discard();home();
             String c=current();field.setText("Проверка");field.fireEvent(new javafx.event.ActionEvent());
             if(!w.title(w.last(c)).equals("Проверка"))throw new AssertionError();
             db.write(w.snapshot());if(!new Workspace(db.read()).last(c).equals(w.last(c)))throw new AssertionError();

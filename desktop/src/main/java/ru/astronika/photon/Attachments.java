@@ -16,7 +16,8 @@ final class Attachments {
     private final Photon a;
     private final Workspace w;
     Attachments(Photon a){this.a=a;w=a.w;}
-    void picture(String key,Runnable changed){
+    void picture(String key,Runnable changed){picture(key,changed,null);}
+    void picture(String key,Runnable changed,String pack){
         FileChooser picker=new FileChooser();
         picker.getExtensionFilters().add(new FileChooser.ExtensionFilter("Фото","*.png","*.jpg","*.jpeg"));
         File f=picker.showOpenDialog(a.stage);if(f==null)return;
@@ -38,8 +39,10 @@ final class Attachments {
         if(dialog.showAndWait().orElse(ButtonType.CANCEL)!=ButtonType.OK)return;
         var r=view.getViewport();var img=new WritableImage(src.getPixelReader(),(int)r.getMinX(),(int)r.getMinY(),Math.max(1,(int)r.getWidth()),Math.max(1,(int)r.getHeight()));
         try{
-            String file=UUID.randomUUID()+".png";ImageIO.write(SwingFXUtils.fromFXImage(img,null),"png",a.media.resolve(file).toFile());
-            w.set(key,file);changed.run();
+            String file=UUID.randomUUID()+(pack==null?".png":".bin");ImageIO.write(SwingFXUtils.fromFXImage(img,null),"png",a.media.resolve(file).toFile());
+            if(pack==null)w.set(key,file);
+            else new MediaShelf(w,"Стикеры").add(f.getName().replaceFirst("[.][^.]+$","")+".png",file,pack);
+            changed.run();
         }catch(IOException e){a.info("Фото",e.getMessage());}
     }
     void choose(String chat,String type){
@@ -125,27 +128,78 @@ final class Attachments {
         });
     }
     void cleanup(List<Path> files){for(Path f:files)try{Files.deleteIfExists(f);}catch(IOException ignored){}}
+    void importMedia(String c,String type,String pack){
+        FileChooser picker=new FileChooser();
+        picker.getExtensionFilters().add(type.equals("GIF")?new FileChooser.ExtensionFilter("GIF","*.gif"):new FileChooser.ExtensionFilter("PNG, GIF","*.png","*.gif"));
+        File f=picker.showOpenDialog(a.stage);if(f==null)return;
+        String account=w.account(),name=f.getName(),key=UUID.randomUUID()+".bin";
+        Path target=a.media.resolve(key);
+        a.work.execute(()->{
+            try{
+                if(f.length()>16*1024*1024)throw new IOException("Ограничение импорта · 16 МБ");
+                Files.copy(f.toPath(),target);
+                try(var src=ImageIO.createImageInputStream(target.toFile())){
+                    var readers=ImageIO.getImageReaders(src);
+                    if(!readers.hasNext())throw new IOException("Не удалось прочитать изображение");
+                    var r=readers.next();
+                    try{
+                        r.setInput(src);
+                        String format=r.getFormatName().toUpperCase(Locale.ROOT);
+                        if(!format.equals("GIF")&&!(type.equals("Стикеры")&&format.equals("PNG")))throw new IOException("Неверный формат");
+                        if(r.getWidth(0)>4096||r.getHeight(0)>4096||(long)r.getWidth(0)*r.getHeight(0)*r.getNumImages(true)>24000000)
+                            throw new IOException("Слишком большое изображение или много кадров");
+                    }finally{r.dispose();}
+                }
+                Platform.runLater(()->{
+                    if(!account.equals(w.account())){cleanup(List.of(target));return;}
+                    new MediaShelf(w,type).add(name,key,pack);a.save();
+                    if(a.current().equals(c))library(c,type);
+                });
+            }catch(IOException|RuntimeException ex){cleanup(List.of(target));Platform.runLater(()->a.info("Импорт",ex.getMessage()));}
+        });
+    }
     void library(String c,String type){
+        MediaShelf shelf=new MediaShelf(w,type);
         Dialog<Void> dialog=new Dialog<>();a.style(dialog);dialog.setTitle(type);
-        TextField search=new TextField();search.setPromptText("Название или ключевое слово");
-        VBox entries=a.col();ScrollPane scroll=a.scroll(entries);scroll.setPrefSize(350,340);
+        TextField search=new TextField();search.setPromptText("Название, набор, эмодзи или ключевое слово");
+        ComboBox<String> group=new ComboBox<>();List<String> groups=shelf.groups();
+        for(String g:groups)group.getItems().add(w.value("title."+g,g));
+        group.setPrefWidth(200);group.getSelectionModel().select(Math.max(0,groups.indexOf(w.get("shelf."+type))));
+        java.util.function.Supplier<String> selected=()->groups.get(group.getSelectionModel().getSelectedIndex());
+        GridPane entries=new GridPane();entries.setPrefSize(346,258);
+        int[] page={(int)w.number("shelfPage."+type)};
+        Button prev=a.btn("‹",()->{}),next=a.btn("›",()->{});Label info=a.dim("");
         Runnable refresh=()->{
             entries.getChildren().clear();
-            List<String> files=w.list("library."+type);Collections.reverse(files);
-            files.sort(Comparator.comparing(id->!w.list("favoriteFiles").contains(id)));
-            for(String id:files)if(Search.norm(w.title(id)+" "+w.get("keywords."+id)).contains(Search.norm(search.getText()))){
-                Button b=a.btn(w.title(id),()->{
-                    if(!a.confirm("Отправить "+w.title(id)+"?","Отправить"))return;
-                    String m=w.send(c,"Я",w.title(id));w.add("files."+m,id);w.set("media."+m,type);dialog.close();a.change();
-                });
-                b.setGraphic(thumb(id,68));b.setMaxWidth(290);
-                a.popup(b,a.act("Любимое",()->w.flip("favoriteFiles",id)),a.act("Ключевые слова",()->a.ask("Поиск",w.get("keywords."+id),v->w.set("keywords."+id,v))),a.act("Скрыть",()->w.remove("library."+type,id)));
-                entries.getChildren().add(b);
+            List<String> files=shelf.find(selected.get(),search.getText());
+            page[0]=Math.max(0,Math.min(page[0],(files.size()-1)/12));int offset=page[0]*12;
+            w.set("shelf."+type,selected.get());if(search.getText().isEmpty())w.set("shelfPage."+type,""+page[0]);
+            for(int n=offset;n<Math.min(offset+12,files.size());n++){
+                String id=files.get(n);
+                Button b=a.btn("",()->a.panels.guard(()->{
+                    if(!w.flag("instant."+type)&&!a.confirm("Отправить "+w.title(id)+"?","Отправить"))return;
+                    shelf.send(c,id);dialog.close();a.change();
+                }));
+                b.setTooltip(new Tooltip(w.title(id)+" "+w.get("keywords."+id)));b.setAccessibleText(w.title(id));
+                b.setGraphic(thumb(id,68));b.setPrefSize(86,86);
+                if(w.list("favoriteFiles").contains(id))a.cls(b,"mineReaction");
+                b.setOnContextMenuRequested(e->{dialog.close();a.panels.show(()->a.pages.asset(type,id));});
+                entries.add(b,n%4,(n-offset)/4);
             }
+            if(files.isEmpty())entries.add(a.dim("Добавьте файл или выберите другой набор"),0,0,4,1);
+            info.setText(files.isEmpty()?"":(page[0]+1)+" / "+((files.size()+11)/12));
+            prev.setDisable(offset==0);next.setDisable(offset+12>=files.size());
         };
-        search.textProperty().addListener((o,old,v)->refresh.run());refresh.run();
-        dialog.getDialogPane().setContent(a.col(search,scroll,a.btn("Из файла…",()->{dialog.close();choose(c,type);})));
-        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);dialog.showAndWait();
+        prev.setOnAction(e->{page[0]--;refresh.run();});next.setOnAction(e->{page[0]++;refresh.run();});
+        group.setOnAction(e->{page[0]=0;refresh.run();});
+        search.textProperty().addListener((o,old,v)->{page[0]=0;refresh.run();});refresh.run();
+        HBox tabs=a.row(a.btn("Эмодзи",()->{dialog.close();a.emoji.pick(null);}));
+        for(String other:List.of("Стикеры","GIF"))tabs.getChildren().add(type.equals(other)?a.title(type):a.btn(other,()->{dialog.close();library(c,other);}));
+        HBox buttons=a.row(a.btn("Из файла…",()->{dialog.close();importMedia(c,type,selected.get());}));
+        if(type.equals("Стикеры"))buttons.getChildren().add(a.btn("Кадрировать фото",()->{dialog.close();picture("sticker",()->{a.save();library(c,type);},selected.get());}));
+        dialog.getDialogPane().setContent(a.col(tabs,search,a.row(group,a.gap(),a.btn("Наборы",()->{dialog.close();a.panels.show(()->a.pages.packs(type));})),
+            entries,a.row(prev,info,a.gap(),next),buttons,a.dim("ПКМ · любимые, метки и наборы")));
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);dialog.showAndWait();a.save();
     }
     ImageView thumb(String id,int size){return new ImageView(new Image(a.media.resolve(w.get("file."+id)).toUri().toString(),size,size,true,true,true));}
     void gallery(String m,int index){

@@ -222,7 +222,7 @@ class MainActivity : ComponentActivity() {
         nav.addView(text("›",22){index=(index+1)%files.size;show()})
         show();dialog.show()
     }
-    private fun crop(file:java.io.File,key:String){
+    private fun crop(file:java.io.File,key:String,pack:String="",name:String=""){
         val current=model.account()
         netWorker.execute{
             val image=Thumbnails.decode(file,1536)
@@ -233,7 +233,7 @@ class MainActivity : ComponentActivity() {
                 val side=minOf(resources.displayMetrics.widthPixels*2/3,resources.displayMetrics.heightPixels/3)
                 val display=ImageView(this).apply{
                     scaleType=ImageView.ScaleType.MATRIX
-                    if(!banner){background=shape(accent,side);clipToOutline=true}
+                    if(!banner&&key!="sticker"){background=shape(accent,side);clipToOutline=true}
                 }
                 display.setImageBitmap(image)
                 val zoom=SeekBar(this).apply{max=300;contentDescription="Масштаб"}
@@ -269,7 +269,12 @@ class MainActivity : ComponentActivity() {
                                 file.outputStream().use{out->check(cropped.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))}
                             }.isSuccess
                             runOnUiThread{
-                                if(ok&&!isDestroyed&&current==model.account()){model.set(key,file.name);mobile.refresh()}
+                                if(ok&&!isDestroyed&&current==model.account()){
+                                    if(key=="sticker"){
+                                        MediaShelf(model,"Стикеры").add(name.substringBeforeLast('.')+".png",file.name,pack)
+                                        save();shelf("Стикеры")
+                                    }else{model.set(key,file.name);mobile.refresh()}
+                                }
                                 else file.delete()
                             }
                         }
@@ -294,10 +299,28 @@ class MainActivity : ComponentActivity() {
         fun store(caption:String){
             worker.execute{
                 try{
-                    contentResolver.openInputStream(uri)!!.use{src->file.outputStream().use{out->src.copyTo(out)}}
+                    contentResolver.openInputStream(uri)!!.use{src->file.outputStream().use{out->
+                        val buffer=ByteArray(65536)
+                        var total=0L
+                        while(true){
+                            val n=src.read(buffer);if(n<0)break
+                            total+=n;if(code==68)require(total<=16*1024*1024)
+                            out.write(buffer,0,n)
+                        }
+                    }}
+                    if(code==68){
+                        val opts=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                        android.graphics.BitmapFactory.decodeFile(file.path,opts)
+                        require(opts.outWidth in 1..4096&&opts.outHeight in 1..4096)
+                        require(opts.outMimeType=="image/gif"||mode=="Стикеры"&&opts.outMimeType in listOf("image/png","image/webp"))
+                    }
                     runOnUiThread{
                         if(isDestroyed||model.account()!=account){file.delete()}
                         else if(code==63)crop(file,pictureKey)
+                        else if(code==69)crop(file,"sticker",c,name)
+                        else if(code==68){
+                            MediaShelf(model,mode).add(name.ifBlank{"Медиа"},file.name,c);save();shelf(mode)
+                        }
                         else if(if(code==67)pages.ed.canAttach(c,1) else model.d.writable(c)){
                             val type=when{
                                 mode!=""->mode
@@ -322,7 +345,7 @@ class MainActivity : ComponentActivity() {
                 }catch(e:Exception){file.delete();runOnUiThread{toast("Не удалось сохранить файл")}}
             }
         }
-        if(code==63||code==67)store("") else {
+        if(code==63||code in 67..69)store("") else {
             val caption=input("Подпись",model.get("draft.$c"))
             AlertDialog.Builder(this).setTitle(name).setView(caption).setPositiveButton("Отправить"){_,_->store(caption.text.toString())}
                 .setNegativeButton("Отмена",null).show()
@@ -332,16 +355,61 @@ class MainActivity : ComponentActivity() {
         choose("Вложения",listOf("Файл, фото или видео","Стикеры","GIF","Опрос или контакт")){n->
             if(n==3){panel{pages.attachments(chat)};return@choose}
             importType=listOf("","Стикеры","GIF")[n]
-            if(n==0)pickFile("*/*",64) else{
-                val ids=model.list("library.$importType")
-                choose(importType,listOf("Из файла…")+ids.map{model.title(it)}){index->
-                    if(index==0)pickFile(if(n==2)"image/gif" else "image/*",64)
-                    else confirm("Отправить "+model.title(ids[index-1])+"?"){
-                        val id=ids[index-1];val m=model.send(chat,"Я",model.title(id));model.add("files.$m",id);model.set("media.$m",importType);draw()
-                    }
-                }
-            }
+            if(n==0)pickFile("*/*",64) else shelf(importType)
         }
+    }
+    private fun shelf(kind:String,editor:EditText?=null){
+        val shelf=MediaShelf(model,kind)
+        val current=chat
+        val body=box().apply{setBackgroundColor(bg)}
+        val q=input("Название, набор, эмодзи")
+        val groups=shelf.groups()
+        var group=model.get("shelf.$kind").takeIf{it in groups}?:MediaShelf.ALL
+        var page=model.number("shelfPage.$kind").toInt()
+        val tabs=box(true)
+        val filters=box(true)
+        val grid=GridLayout(this).apply{columnCount=3}
+        val nav=box(true)
+        val actions=box(true)
+        val dialog=AlertDialog.Builder(this).setView(ScrollView(this).apply{addView(body)}).create()
+        fun refresh(){
+            grid.removeAllViews();nav.removeAllViews();filters.removeAllViews()
+            for(key in groups)filters.addView(text(model.value("title.$key",key),14){group=key;page=0;refresh()}.apply{
+                if(group==key)background=shape(accent,5)
+            })
+            val files=shelf.find(group,q.text.toString())
+            page=page.coerceIn(0,((files.size-1)/12).coerceAtLeast(0))
+            model.set("shelf.$kind",group)
+            if(q.text.isBlank())model.set("shelfPage.$kind",page.toString())
+            for(file in files.drop(page*12).take(12)){
+                val image=ImageView(this).apply{
+                    contentDescription=model.title(file)
+                    if(file in model.list("favoriteFiles"))background=shape(accent,5)
+                    setPadding(dp(5),dp(5),dp(5),dp(5))
+                    setOnClickListener{
+                        fun send(){guarded{if(current==chat){shelf.send(current,file);dialog.dismiss();draw()}}}
+                        if(model.flag("instant.$kind"))send() else confirm("Отправить "+model.title(file)+"?"){send()}
+                    }
+                    setOnLongClickListener{dialog.dismiss();panel{pages.asset(kind,file)};true}
+                }
+                thumbs.display(java.io.File(mediaDir,model.get("file.$file")),240,image)
+                grid.addView(image,GridLayout.LayoutParams().apply{width=0;height=dp(78);columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)})
+            }
+            nav.addView(text("‹",22){if(page>0){page--;refresh()}})
+            nav.fill(text(if(files.isEmpty())"Нет совпадений" else "${page+1} / ${(files.size+11)/12}",14))
+            nav.addView(text("›",22){if(page*12+12<files.size){page++;refresh()}})
+        }
+        if(editor!=null)tabs.addView(text("Эмодзи",15){dialog.dismiss();chooseEmoji("",editor)})
+        for(tab in listOf("Стикеры","GIF"))tabs.addView(text(tab,15){dialog.dismiss();this@MainActivity.shelf(tab,editor)}.apply{if(tab==kind)background=shape(accent,5)})
+        actions.addView(text("Импорт",14){dialog.dismiss();importType=kind;pickFile(if(kind=="GIF")"image/gif" else "image/*",68,group)})
+        if(kind=="Стикеры")actions.addView(text("Из фото",14){dialog.dismiss();pickFile("image/*",69,group)})
+        actions.addView(text("Наборы",14){dialog.dismiss();panel{pages.packs(kind)}})
+        body.addView(HorizontalScrollView(this).apply{addView(tabs)});body.addView(q)
+        body.addView(HorizontalScrollView(this).apply{addView(filters)})
+        body.addView(grid);body.addView(nav)
+        body.addView(HorizontalScrollView(this).apply{addView(actions)})
+        body.addView(text("Удерживайте для настройки",13).apply{setTextColor(dim)})
+        q.watch{page=0;refresh()};refresh();dialog.setOnDismissListener{save()};dialog.show()
     }
     private val light get() = model.flag("light")
     private val ink get() = Color.parseColor(if(light) "#202124" else "#eeeeeb")
@@ -463,7 +531,7 @@ class MainActivity : ComponentActivity() {
         chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
     private fun account(id:String){
         val target=runCatching{ProfileStore.directory(filesDir,id)}.getOrElse{toast("Ошибка хранилища");finish();return}
-        live.disconnect();player?.release();player=null;routes.clear();thumbs.clear();model.switchTo(id);mediaDir=target
+        live.disconnect();player?.release();player=null;routes.clear();foldedReplies.clear();thumbs.clear();model.switchTo(id);mediaDir=target
         call="";chat="";tab="";archive=false;search="";home()
     }
     private fun accounts(){
@@ -640,6 +708,7 @@ class MainActivity : ComponentActivity() {
     private val expandedReactions=mutableSetOf<String>()
     private var restoreY:Int?=null
     private var scrollChat:ListView?=null
+    private val foldedReplies=mutableSetOf<String>()
     private var jump=""
     private val symbols by lazy {
         MainActivity::class.java.getResourceAsStream("/icons.png")!!.use { android.graphics.BitmapFactory.decodeStream(it)!! }
@@ -774,7 +843,7 @@ class MainActivity : ComponentActivity() {
         for(name in Emoji.categories)groups.addView(text(name,14){group=name;page=0;refresh()})
         body.addView(searchBox);body.addView(HorizontalScrollView(this).apply{addView(groups)})
         body.addView(grid);body.addView(nav);searchBox.watch{page=0;refresh()};refresh()
-        AlertDialog.Builder(this).setView(ScrollView(this).apply{addView(body)})
+        val picker=AlertDialog.Builder(this).setView(ScrollView(this).apply{addView(body)})
             .setPositiveButton("Готово",null).setNeutralButton("Добавить свой"){_,_->
                 importMessage=id;importAccount=model.account()
                 val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{
@@ -782,7 +851,14 @@ class MainActivity : ComponentActivity() {
                     putExtra(android.content.Intent.EXTRA_MIME_TYPES,arrayOf("image/png","image/gif"))
                 }
                 startActivityForResult(intent,53)
-            }.show()
+            }.create()
+        if(insert!=null){
+            val tabs=box(true)
+            tabs.addView(text("Эмодзи",15).apply{background=shape(accent,5)})
+            for(tab in listOf("Стикеры","GIF"))tabs.addView(text(tab,15){picker.dismiss();shelf(tab,insert)})
+            body.addView(HorizontalScrollView(this).apply{addView(tabs)},0)
+        }
+        picker.show()
     }
     private var saveFile=""
     private fun saveAttachment(id:String){
@@ -817,7 +893,7 @@ class MainActivity : ComponentActivity() {
                 worker.execute{runCatching{contentResolver.openOutputStream(target)!!.bufferedWriter().use{it.write(text)}}.onFailure{runOnUiThread{toast("Ошибка экспорта")}}}
                 return
             }
-            if(requestCode==63||requestCode==64||requestCode==67){receiveFile(target,requestCode);return}
+            if(requestCode==63||requestCode==64||requestCode in 67..69){receiveFile(target,requestCode);return}
         }
         if(requestCode!=53||resultCode!=RESULT_OK||!::model.isInitialized||importAccount!=model.account()||importMessage!=""&&!model.d.accessible(importMessage))return
         val uri=data?.data?:return
@@ -943,15 +1019,38 @@ class MainActivity : ComponentActivity() {
         if(filter!="")v.addView(text("×   Поиск · $filter",14){filter="";draw()})
         if(chat=="saved")tabs(v,"tags",tag){tag=it}
         val pins=model.pins(chat)
-        val pinned=if(model.flag("noPins.$chat"))"" else pins.firstOrNull().orEmpty()
-        if(pinned!="")v.addView(text("Закреплено ("+pins.size+") · "+Markup.preview(model,model.title(pinned)),14){panel{pages.pins(chat)}}.apply{maxLines=1})
+        if(pins.isNotEmpty()&&!model.flag("noPins.$chat")){
+            val index=Math.floorMod(model.number("pinIndex.$chat").toInt(),pins.size)
+            val pinned=pins[index]
+            val strip=box(true)
+            fun move(step:Int){remember();model.set("pinIndex.$chat",Math.floorMod(index+step,pins.size).toString());draw()}
+            if(pins.size>1)strip.addView(text("‹",21){move(-1)}.apply{contentDescription="Предыдущее закрепление"})
+            strip.fill(text(Markup.preview(model,model.title(pinned)),14){jump=pinned;draw()}.apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+            strip.addView(text("${index+1} / ${pins.size}",13){panel{pages.pins(chat)}}.apply{contentDescription="Все закрепления"})
+            if(pins.size>1)strip.addView(text("›",21){move(1)}.apply{contentDescription="Следующее закрепление"})
+            strip.addView(text("×",18){remember();model.toggle("noPins.$chat");draw()}.apply{contentDescription="Скрыть закрепления"})
+            v.addView(strip)
+        }
         if(selecting){
             val actions=box(true)
             actions.addView(text("Действия · "+chosen.size){panel{pages.selection(chosen.toList())}})
             actions.addView(text("Отмена"){selecting=false;chosen.clear();draw()})
             v.addView(actions)
         }
-        val ids=model.messages(chat,filter,tag)
+        val threadView=model.d.parent(chat)!=""
+        val allMessages=model.messages(chat,filter,tag)
+        val parents=if(threadView)allMessages.map{model.get("reply.$it")}.toHashSet() else emptySet<String>()
+        if(jump!="")foldedReplies.clear()
+        val ids=if(threadView&&filter==""&&foldedReplies.isNotEmpty())allMessages.filterNot{model.d.folded(it,foldedReplies)} else allMessages
+        if(threadView){
+            val tools=box(true)
+            tools.fill(text("‹  "+model.d.path(model.d.parent(chat)),14){parentThread()}.apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
+            val modes=listOf("По времени","Новые","Популярные")
+            tools.addView(text(model.value("discussionOrder.$chat",modes[0]),14){
+                choose("Порядок ответов",modes){n->model.set("discussionOrder.$chat",modes[n]);restoreY=0;draw()}
+            })
+            v.addView(tools)
+        }
         val currentChat=chat
         val target=jump
         val scroll=ListView(this)
@@ -1052,6 +1151,9 @@ class MainActivity : ComponentActivity() {
             if(keys.size>6)card.addView(text(if(all)"Свернуть" else "Ещё ${keys.size-6}",13){
                 remember();if(all)expandedReactions.remove(i) else expandedReactions.add(i);draw()
             })
+            if(i in parents&&filter=="")card.addView(text(if(i in foldedReplies)"Развернуть ответы" else "Свернуть ответы",13){
+                remember();if(!foldedReplies.add(i))foldedReplies.remove(i);draw()
+            })
             if(chat=="saved"&&model.list("tags.$i").isNotEmpty())card.addView(text(model.list("tags.$i").joinToString(" "){"#"+model.title(it)},12))
             if(selecting){
                 if(i in chosen)card.background=shape(panel,6).apply{setStroke(dp(2),ink)}
@@ -1062,15 +1164,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         v.fill(scroll);scrollChat=scroll
-        val index=ids.indexOf(target).takeIf{it>=0}?:restoreY?:model.get("anchor.$chat").toIntOrNull()?:ids.lastIndex
+        val index=ids.indexOf(target).takeIf{it>=0}?:restoreY?:model.get("anchor.$chat").toIntOrNull()?:if(threadView&&model.value("discussionOrder.$chat","По времени")!="По времени")0 else ids.lastIndex
         restoreY=null;jump=""
         if(ids.isNotEmpty())scroll.setSelection(index.coerceIn(ids.indices))
         if(model.get("return.$chat")!="")v.addView(text("Вернуться",14){jump=model.get("return.$chat");model.set("return.$chat","");draw()})
-        if(model.d.parent(chat)!="")v.addView(text("‹  "+model.d.path(model.d.parent(chat)),14){toMessage(model.d.parent(chat),"")})
         if(model.d.feed(chat))return
         if(model.flag("blocked.$chat")){v.addView(text("Разблокировать"){model.toggle("blocked.$chat");draw()});return}
         if(!model.d.writable(chat))return
-        if(model.get("reply.$chat")!="")v.addView(text("×   Ответ · "+model.title(model.get("reply.$chat")),13){model.set("reply.$chat","");draw()})
+        if(model.d.accessible(model.get("reply.$chat")))v.addView(text("×   Ответ · "+model.d.quote(chat),13){model.set("reply.$chat","");model.set("quote.$chat","");draw()})
         val composer=box(true)
         val field=input("Сообщение…",model.get("draft.$chat"))
         field.maxLines=4

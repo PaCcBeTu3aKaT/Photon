@@ -71,6 +71,7 @@ public class Pages {
         sub(p,"Подборки и архив",this::organize);sub(p,"Ленты сообществ",this::feeds);
         sub(p,"Избранное и метки",this::saved);sub(p,"Запланировано",()->queue(""));
         sub(p,"Профиль",this::profile);
+        sub(p,"Наборы стикеров",()->packs("Стикеры"));sub(p,"Коллекции GIF",()->packs("GIF"));
         sub(p,"Сохранённые запросы",()->list("Запросы",w.list("queries"),id->ui.search(w.get("scope."+id),w.title(id))));
         toggle(p,"Скрыть входящие на панели","hideInbox");
         options(p,"Тон кожи · 0 по умолчанию","tone","0","1","2","3","4","5");
@@ -78,6 +79,35 @@ public class Pages {
         toggle(p,"Отправлять по Ctrl + Enter","ctrlEnter");
         options(p,"Скорость голоса","speed","1","1.25","1.5","2","0.5","0.75");
         return p;
+    }
+    public Page packs(String type){
+        Page p=page(type);MediaShelf shelf=new MediaShelf(w,type);
+        p.add("+ Создать набор",()->ask("Название","",shelf::create));
+        toggle(p,"Отправлять без подтверждения","instant."+type);
+        for(String pack:w.list("packs."+type))sub(p,(w.flag("archived."+pack)?"Архив · ":"")+w.title(pack)+"   "+w.list("pack."+pack).size(),()->{
+            Page card=page(w.title(pack)).note("Автор · "+w.get("creator."+pack));
+            edit(card,"Название","title."+pack);toggle(card,"Архив","archived."+pack);move(card,"packs."+type,pack);
+            card.note("В наборе");
+            for(String f:w.list("pack."+pack))sub(card,w.title(f),()->asset(type,f));
+            sub(card,"Добавить из библиотеки",()->{
+                Page items=page("Состав набора");
+                for(String f:w.list("library."+type))member(items,w.title(f),"pack."+pack,f);
+                return items;
+            });
+            return card;
+        });
+        return p;
+    }
+    public Page asset(String type,String file){
+        if(!w.list("library."+type).contains(file))return page("Убрано из библиотеки");
+        Page p=page(w.title(file));member(p,"Любимое","favoriteFiles",file);
+        edit(p,"Эмодзи и ключевые слова","keywords."+file);
+        p.add("+ Новый набор",()->ask("Название","",s->w.add("pack."+new MediaShelf(w,type).create(s),file)));
+        for(String pack:w.list("packs."+type)){
+            member(p,w.title(pack),"pack."+pack,file);
+            if(w.list("pack."+pack).contains(file))move(p,"pack."+pack,file);
+        }
+        return p.add("Убрать из библиотеки",()->ui.confirm("Убрать из наборов? Сообщения сохранятся.",()->change(()->new MediaShelf(w,type).forget(file))));
     }
     public Page profile(){
         Page p=page("Мой профиль").note("ID   "+w.account());
@@ -295,6 +325,11 @@ public class Pages {
         if(!d.accessible(m))return page("Недоступно");
         String c=w.get("origin."+m);
         Page p=page(summary(m));p.add("К оригиналу",()->ui.open(c,m));
+        String media=w.get("media."+m);
+        if((media.equals("GIF")||media.equals("Стикеры"))&&!w.flag("noCopy."+d.root(c)))for(String file:w.list("files."+m)){
+            if(w.list("library."+media).contains(file))sub(p,"В библиотеке · "+w.title(file),()->asset(media,file));
+            else p.add("Сохранить в "+media+" · "+w.title(file),()->change(()->new MediaShelf(w,media).keep(m,file)));
+        }
         if(!w.list("options."+m).isEmpty()&&w.get("author."+m).equals("Я"))toggle(p,"Закрыть опрос","pollClosed."+m);
         p.add("Копировать ссылку",()->ui.copy("photon://message/"+c+"/"+m));
         if(d.writable(c)){

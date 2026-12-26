@@ -58,6 +58,15 @@ public final class Discussions {
     public static String excerpt(String text){
         return text.substring(0,text.offsetByCodePoints(0,Math.min(54,text.codePointCount(0,text.length())))).replace('\n',' ');
     }
+    /** Folding changes only the view. Siblings and search results keep their IDs. */
+    public boolean folded(String m,Set<String> collapsed){
+        if(collapsed.isEmpty())return false;
+        String c=w.get("origin."+m);
+        Set<String> visited=new HashSet<>();
+        for(String ref=w.get("reply."+m);!ref.isEmpty()&&visited.add(ref)&&w.get("origin."+ref).equals(c);ref=w.get("reply."+ref))
+            if(collapsed.contains(ref))return true;
+        return false;
+    }
     public void reply(String c,String m,String quote){
         if(!w.get("origin."+m).equals(c)||!accessible(m)||!w.title(m).contains(quote))
             throw new IllegalArgumentException("Проверьте источник цитаты");

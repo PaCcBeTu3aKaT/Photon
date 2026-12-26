@@ -11,6 +11,7 @@ public final class Emoji {
         GROUPS[4],GROUPS[5],GROUPS[6],GROUPS[7],GROUPS[8],GROUPS[9],GROUPS[10]);
     private static final Map<String,Integer> indices = new LinkedHashMap<>();
     private static final Map<String,String> labels = new HashMap<>();
+    private static final Map<String,String> normalized=new HashMap<>();
     static {
         try (BufferedReader in = new BufferedReader(new InputStreamReader(
                 Emoji.class.getResourceAsStream("/emoji.tsv"), StandardCharsets.UTF_8))) {
@@ -35,6 +36,7 @@ public final class Emoji {
             String key=a.substring(0,a.indexOf(' '));
             labels.put(key,labels.get(key)+" "+a);
         }
+        labels.forEach((key,label)->normalized.put(key,Search.norm(label)));
     }
     public static int index(String emoji){return indices.getOrDefault(emoji,-1);}
     public static boolean custom(String emoji){return emoji.startsWith("custom-");}
@@ -96,7 +98,7 @@ public final class Emoji {
         if(!q.isEmpty()){
             String alt=layout(q);
             result.removeIf(key->{
-                String name=Search.norm(label(w,key));
+                String name=custom(key)?Search.norm(label(w,key)):normalized.getOrDefault(key,key);
                 return !key.contains(q)&&!name.contains(q)&&!name.contains(alt)&&!code(w,key).replace('_',' ').contains(q);
             });
         }
