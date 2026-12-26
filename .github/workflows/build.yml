@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '27'
+          java-version: ${{ matrix.target == 'macOS-x64' && '25' || '27' }}
           architecture: ${{ matrix.target == 'macOS-arm64' && 'aarch64' || 'x64' }}
       - uses: gradle/actions/setup-gradle@v4
       - name: Test core and launch JavaFX
@@ -55,8 +55,10 @@ jobs:
             tar czf "dist/$file.tar.gz" -C out Photon
           } elseif ($IsMacOS) {
             $arch = if ($env:TARGET -eq 'macOS-arm64') { 'arm64' } else { 'x86_64' }
-            foreach ($binary in @('out/Photon.app/Contents/MacOS/Photon','out/Photon.app/Contents/runtime/Contents/Home/lib/server/libjvm.dylib')) {
-              lipo -verify_arch $arch $binary
+            $jvm = Get-ChildItem out/Photon.app -Filter libjvm.dylib -Recurse | Select-Object -First 1
+            if (!$jvm) { throw 'No JVM in app bundle' }
+            foreach ($binary in @('out/Photon.app/Contents/MacOS/Photon',$jvm.FullName)) {
+              lipo $binary -verify_arch $arch
               if ($LASTEXITCODE -ne 0) { throw "Unexpected architecture for $binary" }
             }
             codesign --force --deep --sign - out/Photon.app
@@ -132,6 +134,7 @@ jobs:
           cat > ../notes.md <<'NOTES'
           Локальный макет Фотона. Переписки сохраняются на устройстве. Сервер, доставка между устройствами и настоящие звонки пока не подключены.
           - Windows 10/11 x64 — распакуйте всю папку и откройте Photon.exe.
+          - Intel Mac использует Java 25 и JavaFX 21. Остальные настольные сборки используют Java 27.
           - macOS — arm64 для Apple Silicon или x64 для Intel. Приложение с локальной подписью, без нотариального заверения Apple.
           - Android 8+ — тестовый APK с временной подписью. Обновление поверх другой сборки может быть невозможно. Удаление приложения стирает его локальные данные.
           - Linux x64 — запустите Photon/bin/Photon.

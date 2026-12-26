@@ -7,12 +7,14 @@ def platform = System.getProperty('os.name')
 def arm = System.getProperty('os.arch') in ['aarch64', 'arm64']
 def os = platform.startsWith('Windows') ? 'win' : (platform.startsWith('Mac') ? 'mac' : 'linux')
 if (arm) os += '-aarch64'
+def intelMac = os == 'mac'
+def fxVersion = intelMac ? '21.0.6' : '27'
 def fx=System.getenv('PHOTON_FX')
 def local=System.getenv('PHOTON_DEPS')
 dependencies {
     implementation project(':core')
     if(fx) implementation fileTree(dir:fx,include:['javafx.base.jar','javafx.controls.jar','javafx.graphics.jar','javafx.swing.jar'])
-    else ['base','graphics','controls','swing'].each { implementation "org.openjfx:javafx-${it}:27:${os}" }
+    else ['base','graphics','controls','swing'].each { implementation "org.openjfx:javafx-${it}:${fxVersion}:${os}" }
     if(local) implementation fileTree(dir:local,include:['*sqlite-jdbc*.jar','*slf4j*.jar'])
     else {
         implementation 'org.xerial:sqlite-jdbc:3.55.0.0'
@@ -23,6 +25,7 @@ tasks.withType(JavaExec).configureEach {
     jvmArgs "--enable-native-access=ALL-UNNAMED"
     if(fx) systemProperty 'java.library.path',fx
     if(project.hasProperty('smoke')) {
-        jvmArgs '-Dglass.platform=Headless','-Dprism.order=sw','-Dphoton.smoke=true'
+        if (!intelMac) jvmArgs '-Dglass.platform=Headless'
+        jvmArgs '-Dprism.order=sw','-Dphoton.smoke=true'
     }
 }
