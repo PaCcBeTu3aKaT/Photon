@@ -16,3 +16,7 @@ android {
     kotlinOptions { jvmTarget='17' }
 }
 dependencies { implementation project(':core') }
+dependencies {
+    implementation 'androidx.activity:activity:1.9.3'
+    ['camera2','lifecycle','video','view'].each { implementation "androidx.camera:camera-$it:1.4.2" }
+}

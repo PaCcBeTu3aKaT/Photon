@@ -1,6 +1,6 @@
 package ru.astronika.photon
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
@@ -10,7 +10,7 @@ import android.widget.*
 import android.text.*
 import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private lateinit var model: Workspace
     // Keep database reads ordered after the previous Activity's final save.
     private companion object {
@@ -311,6 +311,7 @@ class MainActivity : Activity() {
     override fun onResume(){super.onResume();timer.post(schedule)}
     override fun onPause(){timer.removeCallbacks(schedule);player?.release();player=null
         if(::model.isInitialized){
+            if(camera.active){camera.discard();toast("Кружок отменён при выходе из приложения")}
             if(screen=="chat")remember()
             if(recorder.active){recorder.discard();draw();toast("Запись отменена при выходе из приложения")}
             save()
@@ -494,6 +495,7 @@ class MainActivity : Activity() {
         v.addView(input("Поиск",search).apply{watch{search=it;refresh()}})
         tabs(v,"tabs",tab){tab=it};refresh();v.scrolling(content)
     }
+    private val camera by lazy { CircleCapture(this,model) }
     private val recorder by lazy { Recorder(this,model) }
     private var player:android.media.MediaPlayer?=null
     private var filter=""
@@ -719,7 +721,7 @@ class MainActivity : Activity() {
             p.setDataSource(java.io.File(filesDir,key).path)
             p.setOnCompletionListener{it.release();player=null}
             p.setOnErrorListener{m,_,_->m.release();player=null;true}
-            p.setOnPreparedListener{it.start()};p.prepareAsync()
+            p.setOnPreparedListener{it.playbackParams=it.playbackParams.setSpeed(model.value("speed","1").toFloat());it.start()};p.prepareAsync()
         }catch(e:Exception){player?.release();player=null;toast("Запись недоступна")}
     }
     private fun messages(v:LinearLayout){
@@ -768,6 +770,28 @@ class MainActivity : Activity() {
             if(model.get("heading.$i")!="")card.addView(text(model.get("heading.$i"),19))
             for(file in model.list("files.$i"))card.addView(text("▸ "+model.title(file),14){saveAttachment(file)})
             val line=box(true)
+            val movie=model.get("video.$i")
+            if(movie!=""){
+                val video=VideoView(this@MainActivity)
+                val frame=FrameLayout(this@MainActivity)
+                frame.outlineProvider=object:ViewOutlineProvider(){
+                    override fun getOutline(view:View,outline:android.graphics.Outline){outline.setOval(0,0,view.width,view.height)}
+                }
+                frame.clipToOutline=true;frame.addView(video,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+                val overlay=text("▶",26).apply{gravity=Gravity.CENTER}
+                frame.addView(overlay)
+                frame.setOnClickListener{
+                    if(video.isPlaying){video.pause();overlay.visibility=View.VISIBLE}
+                    else{
+                        if(video.tag==null){
+                            video.tag=movie;video.setVideoPath(java.io.File(filesDir,movie).path)
+                            video.setOnCompletionListener{overlay.visibility=View.VISIBLE}
+                        }
+                        overlay.visibility=View.GONE;video.start()
+                    }
+                }
+                card.addView(frame,dp(166),dp(166))
+            }
             val audio=model.get("audio.$i")
             if(audio!="")line.addView(icon(R.drawable.ic_plus,"Воспроизвести или остановить"){play(audio)}.apply{glyph("play")})
             val message=text(model.title(i),16).apply{setPadding(dp(10),dp(7),dp(5),dp(7))}
@@ -829,11 +853,14 @@ class MainActivity : Activity() {
                 })
             }else{
                 val b=icon(if(recorder.video)R.drawable.ic_video else R.drawable.ic_mic,
-                    (if(recorder.video)"Кружок · макет" else "Голосовое")+" · удерживайте для записи"){
+                    (if(recorder.video)"Кружок" else "Голосовое")+" · удерживайте для записи"){
                     model.toggle("videoMode");save();update()
                 }
                 recorder.bind(b){
-                    if(!recorder.video&&checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    if(recorder.video){
+                        player?.release();player=null
+                        camera.begin(chat){draw()}
+                    }else if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                         requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),45)
                     else{
                         player?.release();player=null
@@ -855,15 +882,30 @@ class MainActivity : Activity() {
             val clock=text("",13).apply{setTextColor(Color.rgb(221,90,90));setPadding(dp(4),0,0,0)}
             fun tick(){
                 if(!clock.isAttachedToWindow||!recorder.active)return
-                clock.text="● "+recorder.time()+(if(recorder.video)"  Макет" else "")
+                clock.text=(if(recorder.paused)"Ⅱ " else "● ")+recorder.time()+"  "+"▏".repeat((recorder.level()/3200).coerceIn(0,8))
                 clock.postDelayed({tick()},250)
             }
             clock.post{tick()}
-            composer.fill(clock)
+            val tools=box(true)
+            tools.fill(clock)
+            val pause=text(if(recorder.paused)"Продолжить" else "Пауза",13)
+            pause.setOnClickListener{
+                runCatching{recorder.pause()}.onSuccess{pause.text=if(recorder.paused)"Продолжить" else "Пауза"}
+                    .onFailure{toast("Пауза недоступна")}
+            }
+            tools.addView(pause)
+            tools.addView(text("Прослушать",13){
+                val name=recorder.preview()
+                if(name==null){toast("Нет аудиоданных");draw()}
+                else{pause.visibility=View.GONE;play(name)}
+            })
+            v.addView(tools)
+            composer.fill(box(true))
             composer.addView(text("Отменить",15){discardPrompt()})
             composer.fill(box(true).apply{
                 gravity=Gravity.END
                 addView(icon(R.drawable.ic_send,"Отправить запись"){
+                    player?.release();player=null
                     if(!recorder.send(chat))toast("Нет аудиоданных")
                     tag="";filter="";draw()
                 })
@@ -871,13 +913,17 @@ class MainActivity : Activity() {
         }
         v.addView(composer)
     }
-    private fun discardPrompt(){confirm("Удалить запись?"){recorder.discard()}}
+    private fun discardPrompt(){confirm("Удалить запись?"){player?.release();player=null;recorder.discard()}}
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
         super.onRequestPermissionsResult(code,permissions,results)
+        if(code==46)toast(if(results.isNotEmpty()&&results.all{it==0})"Удерживайте камеру для записи" else "Нет доступа к камере или микрофону")
         if(code==45)toast(if(results.firstOrNull()==0)"Удерживайте микрофон для записи" else "Нет доступа к микрофону")
     }
     private fun settings(v:LinearLayout){
         val content=box()
+        for((k,n) in mapOf("rearCamera" to "Кружки · задняя камера","silentVideo" to "Кружки · без микрофона")){
+            content.addView(text((if(model.flag(k))"✓  " else "○  ")+n){model.toggle(k);draw()})
+        }
         content.addView(text("Сетевой режим · тестовый сервис"){live.start()})
         content.addView(text("Все действия Фотона"){panel{pages.home()}})
         if(screen=="profile"){

@@ -15,7 +15,25 @@ class Recorder(private val owner:Activity,private val model:Workspace) {
     private var device:MediaRecorder?=null
     private var file:File?=null
     private var start=0L
-    val seconds get()=(SystemClock.elapsedRealtime()-start)/1000
+    private var pausedAt=0L
+    val paused get()=pausedAt!=0L
+    val seconds get()=((if(paused)pausedAt else SystemClock.elapsedRealtime())-start)/1000
+    fun level():Int=runCatching{device?.maxAmplitude?:0}.getOrDefault(0)
+    fun pause(){
+        if(!active)return
+        if(paused){
+            device?.resume();start+=SystemClock.elapsedRealtime()-pausedAt;pausedAt=0L
+        }else{device?.pause();pausedAt=SystemClock.elapsedRealtime()}
+    }
+    fun preview():String?{
+        if(!active||file==null)return null
+        if(device!=null){
+            try{device!!.stop();device!!.release();device=null}
+            catch(e:Exception){discard();return null}
+            if(!paused)pausedAt=SystemClock.elapsedRealtime()
+        }
+        return file?.name
+    }
     fun time()="%02d:%02d".format(seconds/60,seconds%60)
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     fun bind(button:View,begin:()->Unit){
@@ -36,7 +54,7 @@ class Recorder(private val owner:Activity,private val model:Workspace) {
     }
     @Suppress("DEPRECATION")
     fun begin():Boolean{
-        if(active)return false
+        if(active||video)return false
         if(!video){
             try{
                 file=File.createTempFile("voice-",".m4a",owner.filesDir)
@@ -49,7 +67,7 @@ class Recorder(private val owner:Activity,private val model:Workspace) {
                 rec.prepare();rec.start()
             }catch(e:Exception){discard();return false}
         }
-        active=true;start=SystemClock.elapsedRealtime()
+        active=true;pausedAt=0L;start=SystemClock.elapsedRealtime()
         return true
     }
     fun discard(){
@@ -57,14 +75,9 @@ class Recorder(private val owner:Activity,private val model:Workspace) {
         file?.delete();file=null;active=false
     }
     fun send(chat:String):Boolean{
-        if(!active)return false
-        if(!video){
-            try{device!!.stop();device!!.release();device=null}
-            catch(e:Exception){discard();return false}
-        }
-        val id=model.send(chat,"Я",(if(video)"Кружок · макет · " else "Голосовое · ")+time())
-        if(video)model.toggle("circle.$id") else model.set("audio.$id",file!!.name)
-        if(chat=="saved")model.add("saved",id)
+        val name=preview()?:return false
+        val id=model.send(chat,"Я","Голосовое · "+time())
+        model.set("audio.$id",name)
         active=false;file=null;return true
     }
 }
