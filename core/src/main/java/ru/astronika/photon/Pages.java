@@ -18,6 +18,8 @@ public class Pages {
         void close();
         void search(String scope,String text);
         void picture(String key);
+        void attachDraft(String id);
+        void previewDraft(String id,boolean phone);
         void qr(String address);
     }
     public static final class Entry {
@@ -345,25 +347,55 @@ public class Pages {
             p.add("+ Черновик",()->ask("Заголовок","",s->ed.draft(c,s,"")));
             toggle(p,"Требовать согласования","approval."+c);
             toggle(p,"Закрыть предложения","noSuggestions."+c);
+            sub(p,"Предложенные посты",()->proposals(c));
             p.add("Статистика · CSV",()->ui.export("Photon.csv",ed.csv(c)));
             sub(p,"Журнал",()->journal(c));
         }
         List<String> drafts=w.list(c.isEmpty()?"scheduled":"drafts."+c);
         drafts.sort(Comparator.comparingLong(id->w.number("due."+id)));
-        for(String id:drafts)sub(p,w.get("stage."+id)+"   "+w.get("when."+id)+"\n"+w.title(id),()->draft(id));
+        for(String id:drafts)if(d.visible(w.get("dest."+id)))sub(p,w.get("stage."+id)+"   "+w.get("when."+id)+"\n"+w.title(id),()->draft(id));
         return p.note("Локальная очередь. Публикация при открытом приложении в выбранном аккаунте.");
+    }
+    Page proposals(String c){
+        Page p=page("Предложения");
+        if(!d.writable(c))return p.note("Нет доступа");
+        List<String> all=w.list("suggestions."+c);Collections.reverse(all);
+        for(String id:all)sub(p,w.get("status."+id)+" · "+w.time(id,"dd.MM HH:mm")+"\n"+Discussions.excerpt(w.title(id)),()->{
+            Page post=page("Предложение").note(w.title(id));
+            if(w.get("status."+id).equals("Новое")){
+                post.add("Принять в черновики",()->{String fresh=ed.review(c,id,true);ui.refresh();ui.show(()->draft(fresh));});
+                post.add("Отклонить",()->change(()->ed.review(c,id,false)));
+            }
+            String accepted=w.get("proposalDraft."+id);
+            if(!accepted.isEmpty())sub(post,"Открыть в студии",()->draft(accepted));
+            return post;
+        });
+        if(all.isEmpty())p.note("Пока нет предложений");return p;
+    }
+    public Page series(String c,String selected){
+        Page p=page(selected.isEmpty()?"Серии публикаций":selected);
+        Map<String,List<String>> series=ed.series(c);
+        if(series.isEmpty())return p.note("Укажите серию в черновике, чтобы собрать выпуски вместе.");
+        if(selected.isEmpty())series.forEach((name,ids)->sub(p,name+" · "+ids.size(),()->series(c,name)));
+        else{
+            List<String> ids=series.getOrDefault(selected,Collections.emptyList());int index=0;
+            for(String m:ids)p.add((++index==1?"Читать сначала":Integer.toString(index))+"   "+w.value("heading."+m,summary(m)),()->ui.open(c,m));
+        }
+        return p;
     }
     Page journal(String c){
         Page p=page("Журнал");List<String> events=w.list("journal."+c);Collections.reverse(events);
         for(String e:events)p.note(w.time(e,"dd.MM HH:mm")+"  "+w.title(e));return p;
     }
     public Page draft(String id){
+        if(!d.visible(w.get("dest."+id)))return page("Нет доступа");
         String stage=w.get("stage."+id),published=w.get("published."+id);
         Page p=page(stage);
         if(!published.isEmpty()){
             if(d.accessible(published)){
                 p.add("К публикации",()->ui.open(w.get("dest."+id),published));
-                p.add("Исправить",()->ask("Текст",w.title(published),s->d.edit(published,s)));
+                p.add("Исправить",()->ask("Текст",w.title(published),s->ed.correct(id,s)));
+                sub(p,"История изменений",()->message(published));
                 p.add("Снять",()->ui.confirm("Удалить публикацию из канала?",()->change(()->ed.stage(id,"Снято"))));
             }
             return p;
@@ -371,6 +403,11 @@ public class Pages {
         if(stage.equals("Черновик")){
             edit(p,"Заголовок","title."+id);edit(p,"Текст","body."+id);
             edit(p,"Серия","series."+id);edit(p,"Подпись","signature."+id);
+            p.add("+ Вложения · "+w.list("files."+id).size()+" / 30",()->ui.attachDraft(id));
+            for(String file:w.list("files."+id))sub(p,w.title(file),()->{
+                Page card=page(w.title(file));move(card,"files."+id,file);
+                return card.add("Убрать из публикации",()->change(()->ed.detach(id,file)));
+            });
             edit(p,"Описание медиа","alt."+id);
             p.add("На согласование",()->change(()->ed.stage(id,"На согласовании")));
         }else{
@@ -379,7 +416,7 @@ public class Pages {
         }
         edit(p,"Заметки редакции","private."+id);
         if(stage.equals("На согласовании"))p.add("Одобрить",()->change(()->ed.stage(id,"Одобрено")));
-        for(String device:new String[]{"Телефон","ПК"})sub(p,"Предпросмотр · "+device,()->page(device).note(w.title(id)).note(w.get("body."+id)).note(w.get("signature."+id)));
+        for(String device:new String[]{"Телефон","ПК"})p.add("Предпросмотр · "+device,()->ui.previewDraft(id,device.equals("Телефон")));
         if(stage.equals("Черновик")||stage.equals("Одобрено")){
             toggle(p,"Без звука","silent."+id);
             edit(p,"Время (гггг-мм-дд чч:мм)","when."+id);edit(p,"Часовой пояс","zone."+id);
@@ -401,7 +438,8 @@ public class Pages {
         else sub(p,"Свойства обсуждения",()->thread(c));
         if(type.equals("Канал")){
             sub(p,"Студия автора",()->queue(c));toggle(p,"Чистое чтение","reading."+c);
-            p.add("Сообщения по серии",()->ui.search(c,""));
+            sub(p,"Серии публикаций",()->series(c,""));
+            if(!w.flag("noSuggestions."+c))p.add("Предложить пост",()->ask("Текст предложения","",s->ed.suggest(c,s)));
         }
         if(d.writable(c)){
             p.add("Отложить текущий текст",()->{

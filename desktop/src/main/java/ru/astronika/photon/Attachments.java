@@ -66,9 +66,12 @@ final class Attachments {
         };
     }
     void preview(String c,List<File> files,String mode){
-        if(files.isEmpty()||!w.d.writable(c))return;
+        Editorial editor=a.pages.ed;
+        boolean draft=mode.equals("draft");
+        if(files.isEmpty())return;
+        if(draft?!editor.canAttach(c,files.size()):!w.d.writable(c)){a.info("Вложения","Проверьте доступ и лимит в 30 вложений");return;}
         if(files.size()>30||files.stream().anyMatch(f->!f.isFile())){a.info("Вложения","Выберите до 30 обычных файлов");return;}
-        Dialog<ButtonType> dialog=new Dialog<>();a.style(dialog);dialog.setTitle("Отправить без сжатия · "+files.size());
+        Dialog<ButtonType> dialog=new Dialog<>();a.style(dialog);dialog.setTitle((draft?"Добавить в черновик · ":"Отправить без сжатия · ")+files.size());
         TextArea caption=new TextArea(w.get("draft."+c));caption.setPromptText("Подпись");caption.setPrefRowCount(3);caption.setWrapText(true);
         TextField alt=new TextField();alt.setPromptText("Альтернативное описание");
         VBox items=a.col();
@@ -77,7 +80,7 @@ final class Attachments {
             if(Set.of("Фото","GIF").contains(kind(f.getName())))items.getChildren().add(new ImageView(new Image(f.toURI().toString(),280,140,true,true,true)));
         }
         ScrollPane scroll=a.scroll(items);scroll.setPrefHeight(210);
-        var body=a.col(scroll,caption,alt);body.setPrefWidth(390);dialog.getDialogPane().setContent(body);
+        var body=draft?a.col(scroll):a.col(scroll,caption,alt);body.setPrefWidth(390);dialog.getDialogPane().setContent(body);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK,ButtonType.CANCEL);
         if(dialog.showAndWait().orElse(ButtonType.CANCEL)!=ButtonType.OK)return;
         ProgressBar progress=new ProgressBar(0);progress.setPrefWidth(310);
@@ -101,12 +104,19 @@ final class Attachments {
                     }
                 }
                 Platform.runLater(()->{
-                    if(cancelled.get()||!account.equals(w.account())||!w.d.writable(c)){cleanup(targets);busy.close();return;}
+                    if(cancelled.get()||!account.equals(w.account())||(draft?!editor.canAttach(c,files.size()):!w.d.writable(c))){cleanup(targets);busy.close();return;}
+                    if(draft){
+                        for(int i=0;i<targets.size();i++){
+                            String name=files.get(i).getName();
+                            editor.attach(c,name,targets.get(i).getFileName().toString(),kind(name));
+                        }
+                        busy.close();a.panels.refresh();return;
+                    }
                     busy.close();String type=mode.isEmpty()?kind(files.get(0).getName()):mode;
                     String m=w.send(c,"Я",caption.getText().isBlank()?files.get(0).getName():caption.getText());
                     w.set("media."+m,type);w.set("alt."+m,alt.getText());
                     for(int i=0;i<targets.size();i++){
-                        String id=w.create("files."+m,files.get(i).getName());w.set("file."+id,targets.get(i).getFileName().toString());
+                        String id=w.create("files."+m,files.get(i).getName());w.set("file."+id,targets.get(i).getFileName().toString());w.set("kind."+id,kind(files.get(i).getName()));
                         if(type.equals("GIF")||type.equals("Стикеры"))w.add("library."+type,id);
                     }
                     a.change();
@@ -151,7 +161,8 @@ final class Attachments {
                 ScrollPane sp=new ScrollPane(img);sp.setPannable(true);sp.setPrefSize(520,360);
                 box.getChildren().addAll(sp,zoom);
             }
-            box.getChildren().addAll(a.label(w.title(id)),a.dim(w.get("alt."+m)),a.btn("Сохранить как…",()->{
+            box.getChildren().addAll(a.label(w.title(id)),a.dim(w.get("alt."+m)));
+            if(w.d.accessible(m)&&!w.flag("noCopy."+w.d.root(w.get("origin."+m))))box.getChildren().add(a.btn("Сохранить как…",()->{
                 FileChooser chooser=new FileChooser();chooser.setInitialFileName(w.title(id));File f=chooser.showSaveDialog(a.stage);
                 if(f!=null)a.io.execute(()->{try{Files.copy(src,f.toPath(),StandardCopyOption.REPLACE_EXISTING);}catch(IOException e){Platform.runLater(()->a.info("Ошибка",e.getMessage()));}});
             }));

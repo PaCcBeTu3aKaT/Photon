@@ -25,7 +25,7 @@ public final class Search {
         while(tokens.find()){
             String t=tokens.group().replace("\"","");
             int cut=t.indexOf(':');
-            if(cut>0&&Arrays.asList("от","с","по","в","тип","есть","метка","is","from","has","in","tag","type").contains(t.substring(0,cut))){
+            if(cut>0&&Arrays.asList("от","с","по","в","серия","тип","есть","метка","is","from","has","in","tag","type").contains(t.substring(0,cut))){
                 String key=t.substring(0,cut),arg=t.substring(cut+1);
                 if(key.equals("с")||key.equals("по"))LocalDate.parse(arg);
                 tests.computeIfAbsent(key,k->new ArrayList<>()).add(arg);
@@ -48,6 +48,7 @@ public final class Search {
                 if(norm(d.path(c)).contains(value))return true;
                 for(String t:w.list("tabs"))if(norm(w.title(t)).equals(value)&&d.matches(t,d.root(c)))return true;
                 return false;
+            case "серия":return norm(w.get("series."+m)).equals(value);
             case "метка":case "tag":
                 for(String tag:w.list("tags."+m))if(norm(w.title(tag)).equals(value))return true;
                 return false;
@@ -55,7 +56,7 @@ public final class Search {
                 if(norm(w.get("media."+m)).equals(value))return true;
                 if(value.equals("голос")||value.equals("voice"))return !w.get("audio."+m).isEmpty();
                 if(value.equals("кружок"))return w.flag("circle."+m);
-                for(String f:w.list("files."+m))if(norm(w.title(f)).endsWith("."+value))return true;
+                for(String f:w.list("files."+m))if(norm(w.title(f)).endsWith("."+value)||norm(w.get("kind."+f)).equals(value))return true;
                 return false;
             default:
                 return switch(value){
@@ -77,7 +78,7 @@ public final class Search {
         for(var test:tests.entrySet())for(String value:test.getValue())if(!test(m,c,test.getKey(),value))return false;
         if(terms.isEmpty())return true;
         StringBuilder text=new StringBuilder(w.title(m));
-        for(String k:new String[]{"author.","heading.","note.","alt.","transcript."})text.append(' ').append(w.get(k+m));
+        for(String k:new String[]{"author.","heading.","note.","alt.","transcript.","series.","signature."})text.append(' ').append(w.get(k+m));
         for(String f:w.list("files."+m))text.append(' ').append(w.title(f));
         String full=norm(text+" "+d.path(c)+" "+w.time(m,"dd.MM.yyyy"));
         for(String t:terms)if(!full.contains(t))return false;

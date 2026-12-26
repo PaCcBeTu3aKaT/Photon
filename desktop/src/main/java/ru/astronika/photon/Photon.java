@@ -95,16 +95,11 @@ public final class Photon extends Application {
     public void start(Stage window)throws Exception{
         stage=window;
         Path base=smoke?Files.createTempDirectory("photon"):Path.of(System.getProperty("user.home"),".photon");
-        db=new ProfileStore(new Database(base.resolve("mock.db")),id->new Database(base.resolve("profile-"+id+".db")));
+        db=new ProfileStore(new Database(base.resolve("mock.db")),id->new Database(base.resolve("profile-"+id+".db"))).withMedia(base.resolve("media").toFile());
         w=new Workspace(db.read());if(w.number("panelWidth")>0)panelWidth=w.number("panelWidth");
         mediaRoot=Files.createDirectories(base.resolve("media"));
         ProfileStore.migrateMedia(w,mediaRoot.toFile());media=ProfileStore.directory(mediaRoot.toFile(),w.account()).toPath();
-        w.onUnusedAudio(key->{
-            if(key.matches("voice-[0-9]+[.]wav")){
-                if(clip!=null){clip.close();clip=null;}
-                try{Files.deleteIfExists(media.resolve(key));}catch(java.io.IOException e){info("Ошибка удаления",e.getMessage());}
-            }
-        });
+        w.onUnusedAudio(key->{if(clip!=null){clip.close();clip=null;}});
         emoji=new ChatEmoji(this);panels=new FxPages(this);pages=panels.pages;attachments=new Attachments(this);
         lastChat=current();
         symbols=new Image(getClass().getResourceAsStream("/icons.png"));
@@ -418,6 +413,9 @@ public final class Photon extends Application {
         if(!w.get("audio."+i).isEmpty())line.getChildren().add(0,icon("play","Воспроизвести / остановить",()->Voice.play(this,w.get("audio."+i))));
         if(!w.get("video."+i).isEmpty())line.getChildren().add(0,icon("video","Смотреть кружок",()->Player.open(this,w.get("video."+i),true)));
         if(w.title(i).length()>70){line.getChildren().remove(meta);box.getChildren().addAll(line,meta);}else box.getChildren().add(line);
+        String series=w.get("series."+i),signature=w.get("signature."+i);
+        if(!signature.isEmpty())box.getChildren().add(dim(signature));
+        if(!series.isEmpty())box.getChildren().add(btn("Серия · "+series,()->panels.show(()->pages.series(w.get("origin."+i),series))));
         String contact=w.get("contact."+i);
         if(!contact.isEmpty()&&w.d.visible(contact))box.getChildren().add(item("user_round","Контакт",()->panels.show(()->pages.contact(contact))));
         for(String choice:w.list("options."+i)){

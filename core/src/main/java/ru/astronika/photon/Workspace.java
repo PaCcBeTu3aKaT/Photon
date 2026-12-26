@@ -178,7 +178,13 @@ public final class Workspace {
     }
     private java.util.function.Consumer<String> removeAudio = key -> {};
     public void onUnusedAudio(java.util.function.Consumer<String> remove){removeAudio=remove;}
+    void releaseFile(String id){
+        if(id.isEmpty()||list("library.Стикеры").contains(id)||list("library.GIF").contains(id))return;
+        for(String key:data.stringPropertyNames())if(key.startsWith(account+".files.")&&split(data.getProperty(key)).contains(id))return;
+        for(String key:new String[]{"file.","kind.","title.","keywords."})data.remove(account+"."+key+id);
+    }
     public void delete(String i){
+        List<String> files=list("files."+i);
         String audio=get("audio."+i);
         String chat=get("origin."+i);
         if(pins(chat).contains(i))pin(i);
@@ -187,7 +193,12 @@ public final class Workspace {
         if(!thread.isEmpty())set("title."+thread,"Обсуждение удалённого сообщения");
         for(String version:list("versions."+i))set("title."+version,"");
         for(String k:new String[]{"quote","versions","files","note","heading","video","media","alt","transcript","inline","options","vote","pollClosed","contact"})set(k+"."+i,"");
-        if(get("reply."+chat).equals(i))set("reply."+chat,"");
+        for(String file:files)releaseFile(file);
+        for(String key:data.stringPropertyNames())if(key.startsWith(account+".reply.")&&data.getProperty(key).equals(i)){
+            String target=key.substring((account+".reply.").length());
+            set("quote."+target,"");
+            if(target.equals(chat))set("reply."+target,"");
+        }
         for(String key:reactions(i))data.remove(account+".actors."+i+"."+key);
         data.remove(account+".reactions."+i);
         remove("history."+get("origin."+i),i);remove("saved",i);
@@ -205,7 +216,9 @@ public final class Workspace {
         }));
         String q=filter.trim().toLowerCase(Locale.ROOT);
         if(q.isEmpty()&&tag.isEmpty())return out;
-        Search search=new Search(this,q,java.time.ZoneId.systemDefault());
+        Search search;
+        try{search=new Search(this,q,java.time.ZoneId.systemDefault());}
+        catch(java.time.DateTimeException partial){return new ArrayList<>();}
         out.removeIf(i->(!tag.isEmpty()&&!list("tags."+i).contains(tag))||!search.matches(i));
         return out;
     }

@@ -13,6 +13,28 @@ public final class ProfileStore implements Workspace.Store {
     private final Map<String,Properties> written=new HashMap<>();
     private final Map<String,Workspace.Store> stores=new HashMap<>();
     public ProfileStore(Workspace.Store index,Factory factory){this.index=index;this.factory=factory;}
+    private File mediaRoot;
+    public ProfileStore withMedia(File root){mediaRoot=root;return this;}
+    private static Set<String> mediaNames(Properties part,String id){
+        Set<String> names=new HashSet<>();
+        for(String key:part.stringPropertyNames())if(key.startsWith(id+".")){
+            String local=key.substring(id.length()+1);
+            if(local.matches("(?:audio|video|file|banner|avatar)(?:[.].*)?")){
+                String name=part.getProperty(key);
+                if(name.matches("(?:[a-f0-9-]{36}[.](?:png|bin)|(?:circle|voice)--?[0-9]+[.](?:mp4|wav|m4a))"))names.add(name);
+            }
+        }
+        return names;
+    }
+    private void prune(String id,Properties old,Properties next){
+        if(mediaRoot==null||old==null)return;
+        Set<String> unused=mediaNames(old,id);
+        unused.removeAll(mediaNames(next,id));
+        for(String file:unused)try{
+            Path path=directory(mediaRoot,id).toPath().resolve(file);
+            if(Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))Files.deleteIfExists(path);
+        }catch(IOException ex){System.err.println("Не удалось удалить неиспользуемое вложение");}
+    }
     static String check(String id)throws IOException{
         if(!id.matches("[a-zA-Z0-9_-]{1,64}"))throw new IOException("Некорректный ID аккаунта");
         return id;
@@ -52,7 +74,9 @@ public final class ProfileStore implements Workspace.Store {
             Properties part=new Properties();part.setProperty("owner",id);
             for(String key:all.stringPropertyNames())if(key.startsWith(id+"."))part.setProperty(key,all.getProperty(key));
             if(!part.equals(written.get(id))){
-                profile(id).write(Workspace.encode(part));written.put(id,part);
+                profile(id).write(Workspace.encode(part));
+                Properties previous=written.put(id,part);
+                prune(id,previous,part);
             }
         }
         header.setProperty("format","profiles-1");header.setProperty("accounts",all.getProperty("accounts"));

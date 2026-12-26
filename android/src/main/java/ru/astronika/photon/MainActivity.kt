@@ -114,6 +114,26 @@ class MainActivity : ComponentActivity() {
         }
         override fun copy(value:String)=this@MainActivity.copy(value)
         override fun search(scope:String,initial:String){close();searchPage(scope,initial)}
+        override fun attachDraft(id:String){pickFile("*/*",67,id)}
+        override fun previewDraft(id:String,phone:Boolean){
+            val owner=this@MainActivity
+            val content=box().apply{setBackgroundColor(bg)}
+            val width=dp(if(phone)300 else 560)
+            content.addView(text(model.d.path(model.get("dest.$id")),13))
+            if(model.title(id)!="Без заголовка")content.addView(text(model.title(id),20))
+            for(file in model.list("files.$id")){
+                if(model.get("kind.$file") in listOf("Фото","GIF")){
+                    val v=ImageView(owner).apply{adjustViewBounds=true;contentDescription=model.get("alt.$id")}
+                    thumbs.display(java.io.File(mediaDir,model.get("file.$file")),width,v)
+                    content.addView(v,width,-2)
+                }else content.addView(text(model.title(file),14))
+            }
+            content.addView(formatted(id,model.get("body.$id")))
+            for(key in listOf("signature","series"))if(model.get("$key.$id")!="")content.addView(text(model.get("$key.$id"),13))
+            val horizontal=HorizontalScrollView(owner).apply{addView(content,width,-2)}
+            AlertDialog.Builder(owner).setTitle(if(phone)"Телефон" else "ПК").setView(ScrollView(owner).apply{addView(horizontal)})
+                .setPositiveButton("Закрыть",null).show()
+        }
         override fun picture(key:String){pictureKey=key;pickFile("image/*",63)}
         override fun qr(address:String){
             try{
@@ -197,7 +217,7 @@ class MainActivity : ComponentActivity() {
             display.scaleX=zoom;display.scaleY=zoom
         }
         nav.addView(text("‹",22){index=(index+files.size-1)%files.size;show()})
-        nav.addView(text("Сохранить",14){saveAttachment(files[index])})
+        if(!model.flag("noCopy."+model.d.root(model.get("origin.$id"))))nav.addView(text("Сохранить",14){saveAttachment(files[index])})
         nav.addView(text("К сообщению",14){dialog.dismiss();toMessage(model.get("origin.$id"),id)})
         nav.addView(text("›",22){index=(index+1)%files.size;show()})
         show();dialog.show()
@@ -257,14 +277,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private fun pickFile(mime:String,code:Int){
-        importAccount=model.account();importTarget=chat
+    private fun pickFile(mime:String,code:Int,destination:String=chat){
+        importAccount=model.account();importTarget=destination
         startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{
             type=mime;addCategory(android.content.Intent.CATEGORY_OPENABLE)
         },code)
     }
     private fun receiveFile(uri:android.net.Uri,code:Int){
-        val c=importTarget;val account=importAccount;val mode=importType
+        val c=importTarget;val account=importAccount;val mode=if(code==67)"" else importType
         if(account!=model.account())return
         val name=contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{
             if(it.moveToFirst())it.getString(0) else null
@@ -278,9 +298,7 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread{
                         if(isDestroyed||model.account()!=account){file.delete()}
                         else if(code==63)crop(file,pictureKey)
-                        else if(model.d.writable(c)){
-                            val m=model.send(c,"Я",caption.ifBlank{name})
-                            val id=model.create("files.$m",name);model.set("file.$id",file.name)
+                        else if(if(code==67)pages.ed.canAttach(c,1) else model.d.writable(c)){
                             val type=when{
                                 mode!=""->mode
                                 mime=="image/gif"->"GIF"
@@ -289,7 +307,14 @@ class MainActivity : ComponentActivity() {
                                 mime.startsWith("audio/")->"Аудио"
                                 else->"Файлы"
                             }
-                            model.set("media.$m",type)
+                            if(code==67){
+                                pages.ed.attach(c,name.ifBlank{"Файл"},file.name,type)
+                                mobile.refresh()
+                                return@runOnUiThread
+                            }
+                            val m=model.send(c,"Я",caption.ifBlank{name})
+                            val id=model.create("files.$m",name);model.set("file.$id",file.name)
+                            model.set("kind.$id",type);model.set("media.$m",type)
                             if(type in listOf("Стикеры","GIF"))model.add("library.$type",id)
                             draw()
                         }else file.delete()
@@ -297,7 +322,7 @@ class MainActivity : ComponentActivity() {
                 }catch(e:Exception){file.delete();runOnUiThread{toast("Не удалось сохранить файл")}}
             }
         }
-        if(code==63)store("") else {
+        if(code==63||code==67)store("") else {
             val caption=input("Подпись",model.get("draft.$c"))
             AlertDialog.Builder(this).setTitle(name).setView(caption).setPositiveButton("Отправить"){_,_->store(caption.text.toString())}
                 .setNegativeButton("Отмена",null).show()
@@ -394,17 +419,11 @@ class MainActivity : ComponentActivity() {
         }
         worker.execute{
             try{
-                val loaded=Workspace(store.read())
+                val loaded=Workspace(store.withMedia(filesDir).read())
                 ProfileStore.migrateMedia(loaded,filesDir)
                 mediaDir=ProfileStore.directory(filesDir,loaded.account())
                 runOnUiThread{if(!isDestroyed){model=loaded
-                    model.onUnusedAudio{key->
-                        if(key.matches(Regex("voice--?[0-9]+[.]m4a"))){
-                            player?.release();player=null
-                            val file=java.io.File(mediaDir,key)
-                            if(file.exists()&&!file.delete())toast("Не удалось удалить аудиофайл")
-                        }
-                    }
+                    model.onUnusedAudio{player?.release();player=null}
                     draw()}}
             }catch(e:Exception){runOnUiThread{Toast.makeText(this,"Ошибка чтения локальной базы",Toast.LENGTH_LONG).show();finish()}}
         }
@@ -433,7 +452,12 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Legacy navigation")
     override fun onBackPressed(){if(::model.isInitialized&&recorder.active)discardPrompt()
         else if(screen=="details"){screen="chat";draw()}
+        else if(screen=="chat"&&model.d.parent(chat)!="")parentThread()
         else if(screen!="list"){screen="list";draw()}else if(server!=""){home()}else finish()}
+    private fun parentThread(){
+        val post=model.get("post.$chat")
+        toMessage(model.d.parent(chat),if(model.d.accessible(post))post else "")
+    }
     private fun home(){server="";screen="list";draw()}
     private fun open(id:String){if(!model.d.visible(id))return
         chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
@@ -507,7 +531,8 @@ class MainActivity : ComponentActivity() {
         val v=box();v.setPadding(dp(6),0,dp(6),dp(6));root.addView(v,LinearLayout.LayoutParams(0,-1,1f))
         val h=box(true)
         h.addView(icon(if(screen=="list")R.drawable.ic_panel_left else R.drawable.ic_arrow_left,"Навигация"){
-            if(screen=="list")railVisible=!railVisible else screen=if(screen=="details")"chat" else "list";draw()
+            if(screen=="chat"&&model.d.parent(chat)!="")parentThread()
+            else{if(screen=="list")railVisible=!railVisible else screen=if(screen=="details")"chat" else "list";draw()}
         })
         val title=when(screen){
             "chat"->when(chat){"saved"->"Избранное";"feed"->"Наука и технологии";else->model.title(chat)}
@@ -792,7 +817,7 @@ class MainActivity : ComponentActivity() {
                 worker.execute{runCatching{contentResolver.openOutputStream(target)!!.bufferedWriter().use{it.write(text)}}.onFailure{runOnUiThread{toast("Ошибка экспорта")}}}
                 return
             }
-            if(requestCode==63||requestCode==64){receiveFile(target,requestCode);return}
+            if(requestCode==63||requestCode==64||requestCode==67){receiveFile(target,requestCode);return}
         }
         if(requestCode!=53||resultCode!=RESULT_OK||!::model.isInitialized||importAccount!=model.account()||importMessage!=""&&!model.d.accessible(importMessage))return
         val uri=data?.data?:return
@@ -865,11 +890,11 @@ class MainActivity : ComponentActivity() {
             p.setOnPreparedListener{it.playbackParams=it.playbackParams.setSpeed(model.value("speed","1").toFloat());it.start()};p.prepareAsync()
         }catch(e:Exception){player?.release();player=null;toast("Запись недоступна")}
     }
-    private fun formatted(id:String):TextView{
+    private fun formatted(id:String,source:String=model.title(id)):TextView{
         val value=SpannableStringBuilder()
         val view=text("",16)
         var clickable=false
-        for(run in Markup.parse(model,model.title(id))){
+        for(run in Markup.parse(model,source)){
             val start=value.length
             val body=run.text
             value.append(when(run.style){
@@ -909,7 +934,7 @@ class MainActivity : ComponentActivity() {
         if(clickable){
             view.setLinkTextColor(ink)
             view.movementMethod=android.text.method.LinkMovementMethod.getInstance()
-            view.setOnLongClickListener{messageMenu(id,model.get("author.$id")=="Я");true}
+            if(model.d.accessible(id))view.setOnLongClickListener{messageMenu(id,model.get("author.$id")=="Я");true}
         }
         return view
     }
@@ -958,14 +983,14 @@ class MainActivity : ComponentActivity() {
             })
             if(model.get("heading.$i")!="")card.addView(text(model.get("heading.$i"),19))
             for((index,file) in model.list("files.$i").withIndex()){
-                if(model.get("media.$i") in listOf("Фото","Стикеры","GIF")){
+                if(model.value("kind.$file",model.get("media.$i")) in listOf("Фото","Стикеры","GIF")){
                     val picture=ImageView(this@MainActivity).apply{
                         contentDescription=model.value("alt.$i",model.title(file));setOnClickListener{gallery(i,index)}
                         setOnLongClickListener{messageMenu(i,own);true}
                     }
                     thumbs.display(java.io.File(mediaDir,model.get("file.$file")),640,picture)
                     card.addView(picture,dp(165),dp(155))
-                }else card.addView(text("▸ "+model.title(file),14){saveAttachment(file)})
+                }else card.addView(text("▸ "+model.title(file),14){if(!model.flag("noCopy."+model.d.root(model.get("origin.$i"))))saveAttachment(file) else toast("Копирование запрещено")})
             }
             val line=box(true)
             val movie=model.get("video.$i")
@@ -998,6 +1023,9 @@ class MainActivity : ComponentActivity() {
             card.addView(line)
             val contact=model.get("contact.$i")
             if(contact!=""&&model.d.visible(contact))card.addView(text("Профиль",14){panel{pages.contact(contact)}})
+            val series=model.get("series.$i")
+            if(model.get("signature.$i")!="")card.addView(text(model.get("signature.$i"),13))
+            if(series!="")card.addView(text("Серия · $series",14){panel{pages.series(model.get("origin.$i"),series)}})
             for(option in model.list("options.$i")){
                 val label=(if(option==model.get("vote.$i"))"✓   " else "○   ")+model.title(option)
                 card.addView(text(label,14){guarded{remember();Poll.vote(model,i,option);draw()}}.apply{isEnabled=!model.flag("pollClosed.$i")})

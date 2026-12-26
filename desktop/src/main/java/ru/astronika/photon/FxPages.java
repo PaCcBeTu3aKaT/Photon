@@ -119,6 +119,25 @@ final class FxPages implements Pages.Host {
             dialog.getDialogPane().setContent(a.col(new ImageView(image),a.btn(address,()->copy(address))));dialog.showAndWait();
         }catch(Exception e){a.info("QR недоступен в автономном SDK",address);}
     }
+    public void attachDraft(String id){a.attachments.choose(id,"draft");}
+    public void previewDraft(String id,boolean phone){
+        int width=phone?312:565;
+        VBox content=a.col(a.dim(w.d.path(w.get("dest."+id))));
+        content.setPrefWidth(width);content.setMaxWidth(width);
+        if(!w.title(id).equals("Без заголовка")){
+            Label title=a.title(w.title(id));title.setWrapText(true);content.getChildren().add(title);
+        }
+        for(String file:w.list("files."+id)){
+            if(Set.of("Фото","GIF").contains(w.get("kind."+file))){
+                ImageView v=a.attachments.thumb(file,width);v.setAccessibleText(w.get("alt."+id));content.getChildren().add(v);
+            }else content.getChildren().add(a.label(w.title(file)));
+        }
+        content.getChildren().add(a.emoji.text(w.get("body."+id)));
+        for(String key:List.of("signature.","series."))if(!w.get(key+id).isEmpty())content.getChildren().add(a.dim(w.get(key+id)));
+        Dialog<Void> dialog=new Dialog<>();a.style(dialog);dialog.setTitle(phone?"Телефон":"ПК");
+        ScrollPane view=a.scroll(content);view.setPrefViewportWidth(width+12);view.setPrefViewportHeight(420);
+        dialog.getDialogPane().setContent(view);dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);dialog.showAndWait();
+    }
     public void picture(String key){a.attachments.picture(key,this::refresh);}
     public void search(String scope,String initial){
         stack.clear();VBox results=a.col();TextField q=new TextField(initial);q.setPromptText("Слова или «точная фраза»");
@@ -159,7 +178,7 @@ final class FxPages implements Pages.Host {
         Runnable reset=()->{start[0]=0;run.run();};
         q.textProperty().addListener((o,x,y)->reset.run());from.setOnAction(e->reset.run());until.setOnAction(e->reset.run());order.setOnAction(e->reset.run());
         MenuButton hints=new MenuButton("Фильтры");
-        for(String t:new String[]{"от:@","в:","тип:pdf","метка:","есть:ссылка","есть:закреп","есть:реакция","есть:я","есть:новое","есть:упоминание"}){
+        for(String t:new String[]{"от:@","в:","тип:pdf","серия:","метка:","есть:ссылка","есть:закреп","есть:реакция","есть:я","есть:новое","есть:упоминание"}){
             MenuItem m=new MenuItem(t);m.setOnAction(e->{q.appendText(" "+t);q.requestFocus();});hints.getItems().add(m);
         }
         VBox content=a.col(header("Поиск"),a.dim("Локально · "+(scope.isEmpty()?"Все чаты":w.d.path(scope))),q,a.row(from,until),a.row(order,hints),
