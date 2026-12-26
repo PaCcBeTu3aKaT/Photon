@@ -31,6 +31,13 @@ final class CommunityStore implements AutoCloseable {
             sql.execute("CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, time INTEGER)");
             sql.execute("CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT,space TEXT,actor TEXT,command TEXT,target TEXT,time INTEGER)");
             sql.execute("CREATE TABLE IF NOT EXISTS appeals(space TEXT, actor TEXT, reason TEXT,PRIMARY KEY(space,actor))");
+            sql.execute("""
+                CREATE TABLE IF NOT EXISTS posts(
+                    id TEXT PRIMARY KEY, space TEXT, room TEXT, author TEXT, body TEXT, state TEXT,
+                    created INTEGER, reviewer TEXT DEFAULT '', editor TEXT DEFAULT '', note TEXT DEFAULT '',
+                    due INTEGER DEFAULT 0, published INTEGER DEFAULT 0, version INTEGER DEFAULT 1)
+                """);
+            sql.execute("CREATE INDEX IF NOT EXISTS scheduled ON posts(state,due)");
             sql.execute("CREATE TABLE IF NOT EXISTS saved(actor TEXT,msg INTEGER, time INTEGER,PRIMARY KEY(actor,msg))");
         }
         db.setAutoCommit(false);
@@ -73,6 +80,31 @@ final class CommunityStore implements AutoCloseable {
         try{
             Properties response=new Command(user,request).run();db.commit();return response;
         }catch(SQLException|RuntimeException ex){db.rollback();throw ex;}
+    }
+    /** Recheck the publishing account and the reviewer inside the write transaction.
+     * Each post commits separately. A failed authorization returns the post for review. */
+    synchronized void publishDue(long now)throws SQLException{
+        List<String[]> queue=new ArrayList<>();
+        try(var st=prepare("SELECT id,space,room,editor,reviewer FROM posts WHERE state='scheduled' AND due<=? ORDER BY due,id LIMIT 50",now);var rs=st.executeQuery()){
+            while(rs.next())queue.add(new String[]{rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5)});
+        }finally{db.commit();}
+        for(String[] entry:queue){
+            Properties p=new Properties();
+            p.setProperty("command","publishDue");p.setProperty("space",entry[1]);p.setProperty("room",entry[2]);
+            try{
+                Command editor=new Command(entry[3],p),reviewer=new Command(entry[4],p);
+                editor.checkEditor(PUBLISH);reviewer.checkEditor(REVIEW);
+                String body=value("SELECT body FROM posts WHERE id=? AND state='scheduled'",entry[0]);
+                require(!body.isEmpty());
+                editor.publishPost(entry[0],body,now);
+                db.commit();
+            }catch(Reject denied){
+                db.rollback();
+                update("UPDATE posts SET state='review',version=version+1,due=0,reviewer='',editor='' WHERE id=? AND state='scheduled'",entry[0]);
+                update("INSERT INTO audit(space,actor,command,target,time) VALUES(?,?,?,?,?)",entry[1],entry[3],"postDeferred",entry[0],now);
+                db.commit();
+            }catch(SQLException|RuntimeException ex){db.rollback();throw ex;}
+        }
     }
     private final class Command {
         final String actor,cmd,space,room,target;
@@ -280,6 +312,74 @@ final class CommunityStore implements AutoCloseable {
             String who=value("SELECT actor FROM messages WHERE space=? AND room=? AND seq=? AND time>=? AND removed=0",space,room,msg,since);
             require(!who.isEmpty());return who;
         }
+        void checkEditor(Policy.Right right)throws SQLException{
+            active(actor);
+            owner=actor.equals(value("SELECT owner FROM spaces WHERE id=?",space));
+            require(allowed(room,READ)&&allowed(room,right)&&allowed(room,WRITE));
+            require(number("SELECT muted FROM members WHERE space=? AND actor=?",space,actor)<=now);
+            require(number("SELECT count(*) FROM rooms WHERE space=? AND id=? AND kind='channel' AND locked=0",space,room)==1);
+        }
+        void publishPost(String id,String body,long timestamp)throws SQLException{
+            update("INSERT INTO messages(space,room,actor,nonce,time,body,normalized,reply,thread) VALUES(?,?,?,?,?,?,?,0,0)",
+                space,room,actor,uuid(),timestamp,body,Search.norm(body));
+            long seq=number("SELECT last_insert_rowid()");
+            require(update("UPDATE posts SET state='published',published=?,version=version+1 WHERE id=? AND state='scheduled'",seq,id)==1);
+            audit(space,id+"/"+seq);
+        }
+        Properties studio(boolean restricted,boolean locked)throws SQLException{
+            boolean review=allowed(room,REVIEW),publish=allowed(room,PUBLISH);
+            if(cmd.equals("studio")){
+                out.setProperty("review",""+review);out.setProperty("publish",""+publish);
+                out.setProperty("write",""+(!restricted&&!locked&&allowed(room,WRITE)));
+                rows(out,"""
+                    SELECT id,author,body,state,version,created,due,published,CASE WHEN ?=1 THEN note ELSE '' END AS note
+                    FROM posts WHERE space=? AND room=? AND (author=? OR (?=1 AND state!='draft' AND created>=?))
+                    ORDER BY CASE state WHEN 'published' THEN 2 WHEN 'rejected' THEN 1 ELSE 0 END, created DESC,id
+                    LIMIT 25 OFFSET ?
+                    """,review||publish?1:0,space,room,actor,review||publish?1:0,since,quantity(p,"offset",0,1000000));
+                return out;
+            }
+            require(!restricted&&!locked&&allowed(room,WRITE));
+            if(cmd.equals("postCreate")){
+                String id=uuid();
+                update("INSERT INTO posts(id,space,room,author,body,state,created) VALUES(?,?,?,?,?,'draft',?)",id,space,room,actor,arg(p,"text",6000),now);
+                out.setProperty("post",id);audit(space,id);return out;
+            }
+            String id=arg(p,"post",48);
+            String author=value("SELECT author FROM posts WHERE id=? AND space=? AND room=? AND (author=? OR created>=?)",id,space,room,actor,since);
+            require(!author.isEmpty()&&(actor.equals(author)||review||publish));
+            String state=value("SELECT state FROM posts WHERE id=?",id);
+            boolean mine=actor.equals(author);
+            require(!state.equals("draft")||mine);
+            if(number("SELECT version FROM posts WHERE id=?",id)!=quantity(p,"version",0,Integer.MAX_VALUE))throw new Reject(409);
+            switch(cmd){
+                case "postEdit" -> {
+                    require(mine&&(state.equals("draft")||state.equals("rejected")));
+                    update("UPDATE posts SET body=?,state='draft',note='' WHERE id=?",arg(p,"text",6000),id);
+                }
+                case "postSubmit" -> {
+                    require(mine&&state.equals("draft"));
+                    update("UPDATE posts SET state='review' WHERE id=?",id);
+                }
+                case "postReview" -> {
+                    require(review&&state.equals("review"));
+                    boolean approve=quantity(p,"approve",0,1)==1;
+                    String note=p.getProperty("note","");valid(note.length()<=1000);
+                    update("UPDATE posts SET state=?,reviewer=?,note=? WHERE id=?",approve?"approved":"rejected",actor,note,id);
+                }
+                case "postSchedule" -> {
+                    require(publish&&state.equals("approved"));
+                    long due=Long.parseLong(p.getProperty("due","0"));valid(due>=0);
+                    update("UPDATE posts SET state='scheduled',due=?,editor=? WHERE id=?",due==0?now:due,actor,id);
+                }
+                case "postReturn" -> {
+                    require((mine||review||publish)&&Set.of("review","scheduled","approved").contains(state));
+                    update("UPDATE posts SET state='draft',reviewer='',editor='',due=0 WHERE id=?",id);
+                }
+                default -> throw new Reject(400);
+            }
+            update("UPDATE posts SET version=version+1 WHERE id=?",id);audit(space,id);return out;
+        }
         Properties stream()throws SQLException{
             String kind=value("SELECT kind FROM rooms WHERE space=? AND id=?",space,room);
             require(!kind.isEmpty()&&allowed(room,READ));
@@ -287,6 +387,9 @@ final class CommunityStore implements AutoCloseable {
             if(thread!=0)author(thread);
             boolean locked=number("SELECT locked FROM rooms WHERE space=? AND id=?",space,room)==1;
             boolean restricted=number("SELECT muted FROM members WHERE space=? AND actor=?",space,actor)>now;
+            if(cmd.equals("studio")||cmd.startsWith("post")){
+                require(kind.equals("channel"));return studio(restricted,locked);
+            }
             boolean write=allowed(room,WRITE)&&(!kind.equals("channel")||thread>0||allowed(room,PUBLISH))
                 &&(thread==0||allowed(room,THREAD))&&!restricted&&!locked;
             switch(cmd){
@@ -310,6 +413,7 @@ final class CommunityStore implements AutoCloseable {
                         AND instr(m.normalized,?)>0
                         """+clause+" ORDER BY m.seq LIMIT 40",since,actor,space,room,after,since,query);
                     out.setProperty("pin",""+allowed(room,PIN));out.setProperty("moderator",""+allowed(room,MODERATE));
+                    out.setProperty("kind",kind);
                     out.setProperty("locked",""+locked);
                     out.setProperty("writable",""+write);return out;
                 }
@@ -359,6 +463,7 @@ final class CommunityStore implements AutoCloseable {
                 case "delete" -> {
                     require(author(msg).equals(actor)||allowed(room,MODERATE));
                     update("UPDATE messages SET body='',normalized='',removed=1 WHERE seq=?",msg);
+                    update("UPDATE posts SET body='',note='',state='withdrawn',version=version+1 WHERE published=?",msg);
                     for(String table:List.of("votes","pins","saved"))update("DELETE FROM "+table+" WHERE msg=?",msg);
                 }
                 case "lock" -> {

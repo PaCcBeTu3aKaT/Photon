@@ -12,6 +12,7 @@ import java.sql.*;
 public final class CommunityServer implements AutoCloseable {
     private final HttpServer http;
     private final ExecutorService pool=Executors.newFixedThreadPool(4);
+    private final ScheduledExecutorService scheduler=Executors.newSingleThreadScheduledExecutor();
     private final Map<String,String> identities;
     private final CommunityStore store;
     CommunityServer(Path database,int port,Map<String,String> identities)throws Exception{
@@ -24,6 +25,10 @@ public final class CommunityServer implements AutoCloseable {
         store=new CommunityStore(database);
         http=HttpServer.create(new InetSocketAddress("127.0.0.1",port),16);
         http.createContext("/v1",this::handle);http.setExecutor(pool);http.start();
+        scheduler.scheduleWithFixedDelay(()->{
+            try{store.publishDue(System.currentTimeMillis());}
+            catch(SQLException|RuntimeException ex){System.err.println("Ошибка планировщика публикаций · "+ex.getClass().getSimpleName());}
+        },1,2,TimeUnit.SECONDS);
     }
     String endpoint(){return "http://127.0.0.1:"+http.getAddress().getPort()+"/v1";}
     private void handle(HttpExchange exchange)throws IOException{
@@ -48,7 +53,7 @@ public final class CommunityServer implements AutoCloseable {
             exchange.sendResponseHeaders(200,body.size());body.writeTo(exchange.getResponseBody());
         }
     }
-    public void close()throws SQLException{http.stop(0);pool.shutdownNow();store.close();}
+    public void close()throws SQLException{scheduler.shutdownNow();http.stop(0);pool.shutdownNow();store.close();}
     public static void main(String[] args)throws Exception{
         Map<String,String> keys=new HashMap<>();
         for(String line:System.getenv().getOrDefault("PHOTON_KEYS","").split(",")){

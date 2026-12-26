@@ -181,7 +181,7 @@ public final class NetworkPages {
             Map<String,String> choices=new LinkedHashMap<>();
             choices.put("INHERIT","Унаследовано");choices.put("ALLOW","Разрешено");choices.put("DENY","Запрещено");
             for(Policy.Right right:Policy.Right.values()){
-                if(!Arrays.asList(Policy.Right.READ,Policy.Right.WRITE,Policy.Right.REACT,Policy.Right.THREAD,Policy.Right.INVITE,Policy.Right.PIN,Policy.Right.MODERATE,Policy.Right.PUBLISH).contains(right))continue;
+                if(!Arrays.asList(Policy.Right.READ,Policy.Right.WRITE,Policy.Right.REACT,Policy.Right.THREAD,Policy.Right.INVITE,Policy.Right.PIN,Policy.Right.MODERATE,Policy.Right.PUBLISH,Policy.Right.REVIEW).contains(right))continue;
                 if(right==Policy.Right.INVITE&&!scope.equals("*"))continue;
                 String actual=data.getProperty("effective."+right);
                 String status=actual==null?"":Boolean.parseBoolean(actual)?" · итог ✓":" · итог ×";
@@ -238,6 +238,7 @@ public final class NetworkPages {
             }
             if(write)p.add("+ Написать",()->compose(thread,"0",refresh));
             if(thread.equals("0")){
+                if("channel".equals(r.getProperty("kind")))p.add("Студия и предложения",()->studio(0));
                 p.add("Поиск",()->ui.input("Фраза",query,q->timeline("find","0",q,"0")));
                 p.add("Закрепления",()->timeline("pins","0","","0"));
                 p.add("Сохранено мной",()->timeline("saved","0","","0"));
@@ -263,6 +264,63 @@ public final class NetworkPages {
             if(count(r)==40)p.add("Далее",()->timeline(verb,thread,query,r.getProperty("39.seq")));
             render.accept(p);
         },"thread",thread,"query",query,"after",after);
+    }
+    private String stageName(String state){
+        return switch(state){
+            case "draft" -> "Черновик";
+            case "review" -> "На согласовании";
+            case "approved" -> "Одобрено";
+            case "rejected" -> "Отклонено";
+            case "scheduled" -> "В расписании";
+            case "published" -> "Опубликовано";
+            case "withdrawn" -> "Снято";
+            default -> "Неизвестный статус";
+        };
+    }
+    void studio(int offset){
+        call("studio",data->{
+            Runnable back=()->studio(offset);
+            Page p=new Page("Студия · "+roomTitle).add("‹   Канал",()->timeline("history","0","","0"));
+            boolean write=Boolean.parseBoolean(data.getProperty("write"));
+            boolean reviewer=Boolean.parseBoolean(data.getProperty("review"));
+            boolean publisher=Boolean.parseBoolean(data.getProperty("publish"));
+            if(write)p.add("+ Личный черновик",()->ui.input("Текст поста","",text->call("postCreate",r->studio(0),"text",text)));
+            p.add("Обновить",back);
+            for(int i=0;i<count(data);i++){
+                String key=i+".",id=data.getProperty(key+"id"),version=data.getProperty(key+"version");
+                String author=data.getProperty(key+"author"),body=data.getProperty(key+"body"),state=data.getProperty(key+"state");
+                String note=data.getProperty(key+"note");
+                boolean mine=author.equals(actor);
+                String date=state.equals("scheduled")?" · "+new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm z",Locale.ROOT)
+                    .format(new Date(Long.parseLong(data.getProperty(key+"due")))):"";
+                p.add(stageName(state)+date+" · @"+author+"\n"+Discussions.excerpt(body),()->{
+                    Page post=new Page(stageName(state)+date).add("‹   К списку",back).note("@"+author+"\n"+body);
+                    if(!note.isEmpty())post.note("Заметка редакции · "+note);
+                    if(write&&mine&&(state.equals("draft")||state.equals("rejected"))){
+                        post.add("Редактировать",()->ui.input("Текст поста",body,text->call("postEdit",r->back.run(),"post",id,"version",version,"text",text)));
+                        if(state.equals("draft"))post.add("На согласование",()->call("postSubmit",r->back.run(),"post",id,"version",version));
+                    }
+                    if(write&&reviewer&&state.equals("review")){
+                        for(String accept:new String[]{"1","0"})post.add(accept.equals("1")?"Одобрить":"Отклонить",()->
+                            ui.input("Заметка для редакции","",text->call("postReview",r->back.run(),"post",id,"version",version,"approve",accept,"note",text)));
+                    }
+                    if(write&&publisher&&state.equals("approved")){
+                        post.add("Опубликовать",()->ui.confirm("Отправить в канал от @"+actor+"?",()->call("postSchedule",r->back.run(),"post",id,"version",version,"due","0")));
+                        post.add("Запланировать",()->ui.input("Часовой пояс",java.time.ZoneId.systemDefault().getId(),zone->
+                            ui.input("Время (гггг-мм-дд чч:мм)","",time->{
+                                long due=Editorial.instant(time,zone.trim());
+                                if(due<=System.currentTimeMillis())throw new IllegalArgumentException("Укажите будущее время");
+                                call("postSchedule",r->back.run(),"post",id,"version",version,"due",""+due);
+                            })));
+                    }
+                    if(write&&Arrays.asList("review","approved","scheduled").contains(state))post.add("Вернуть автору",()->
+                        ui.confirm("Снять согласование и вернуть текст в личные черновики автора?",()->call("postReturn",r->back.run(),"post",id,"version",version)));
+                    render.accept(post);
+                });
+            }
+            if(offset>0)p.add("Назад",()->studio(offset-25));if(count(data)==25)p.add("Далее",()->studio(offset+25));
+            render.accept(p);
+        },"offset",""+offset);
     }
     void compose(String thread,String reply,Runnable refresh){
         ui.input("Сообщение","",s->call("send",r->refresh.run(),"text",s,"thread",thread,"reply",reply,"nonce",UUID.randomUUID().toString()));

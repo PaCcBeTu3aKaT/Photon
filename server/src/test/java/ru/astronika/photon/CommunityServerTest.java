@@ -145,4 +145,46 @@ class CommunityServerTest {
         assertEquals("0",other.call("blocked").getProperty("count"));
         as(friend,"appeal","text","Прошу проверить");assertEquals("1",friend.call("blocked").getProperty("0.appealed"));
     }
+    @Test void networkStudioApprovalPrivacyAndRestart()throws Exception{
+        join();as(other,"join","invite",invite());
+        String id=as(friend,"postCreate","room","news","text","Анонс").getProperty("post");
+        assertEquals("0",as(owner,"studio","room","news").getProperty("count"));
+        as(friend,"postSubmit","room","news","post",id,"version","1");
+        assertEquals("0",as(other,"studio","room","news").getProperty("count"));
+        denied(friend,"postReview","room","news","post",id,"approve","1","version","2");
+        as(owner,"postReview","room","news","post",id,"version","2","approve","1","note","не для подписчиков");
+        assertEquals("",as(friend,"studio","room","news").getProperty("0.note"));
+        assertTrue(assertThrows(IOException.class,()->as(friend,"postReturn","room","news","post",id,"version","2")).getMessage().contains("409"));
+        denied(friend,"postSchedule","room","news","post",id,"version","3");
+        as(owner,"postSchedule","room","news","post",id,"version","3","due","0");
+        server.close();start();
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+        Properties history=as(other,"history","room","news");
+        while(history.getProperty("count").equals("0")&&System.nanoTime()<deadline){
+            Thread.sleep(100);history=as(other,"history","room","news");
+        }
+        assertEquals("Анонс",history.getProperty("0.body"));
+        assertFalse(history.toString().contains("не для подписчиков"));
+        assertEquals("published",as(owner,"studio","room","news").getProperty("0.state"));
+        server.close();start();
+        assertEquals("1",as(other,"history","room","news").getProperty("count"));
+        as(owner,"delete","room","news","msg",history.getProperty("0.seq"));
+        assertEquals("",as(friend,"studio","room","news").getProperty("0.body"));
+    }
+    @Test void permissionChangeStopsScheduledPost()throws Exception{
+        join();
+        as(owner,"rule","subject","boris","scope","news","right","PUBLISH","decision","ALLOW");
+        String id=as(friend,"postCreate","room","news","text","Отложено").getProperty("post");
+        as(friend,"postSubmit","room","news","post",id,"version","1");
+        as(owner,"postReview","room","news","post",id,"version","2","approve","1");
+        long due=System.currentTimeMillis()+60000;
+        as(friend,"postSchedule","room","news","post",id,"version","3","due",""+due);
+        as(owner,"rule","subject","boris","scope","news","right","PUBLISH","decision","DENY");
+        server.close();
+        try(var store=new CommunityStore(temp.resolve("server.db"))){
+            store.publishDue(due-1);store.publishDue(due);store.publishDue(due+1);
+        }
+        start();assertEquals("0",as(owner,"history","room","news").getProperty("count"));
+        assertEquals("review",as(owner,"studio","room","news").getProperty("0.state"));
+    }
 }
