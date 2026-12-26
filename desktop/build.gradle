@@ -3,7 +3,10 @@ application {
     mainClass='ru.astronika.photon.Launch'
     applicationDefaultJvmArgs=['--enable-native-access=ALL-UNNAMED']
 }
-def os=System.getProperty('os.name').startsWith('Windows')?'win':'linux'
+def platform = System.getProperty('os.name')
+def arm = System.getProperty('os.arch') in ['aarch64', 'arm64']
+def os = platform.startsWith('Windows') ? 'win' : (platform.startsWith('Mac') ? 'mac' : 'linux')
+if (arm) os += '-aarch64'
 def fx=System.getenv('PHOTON_FX')
 def local=System.getenv('PHOTON_DEPS')
 dependencies {

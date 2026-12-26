@@ -12,7 +12,10 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var model: Workspace
-    private val worker = Executors.newSingleThreadExecutor()
+    // Keep database reads ordered after the previous Activity's final save.
+    private companion object {
+        val worker = Executors.newSingleThreadExecutor()
+    }
     private var screen = "list"
     private var server = ""
     private var chat = ""
@@ -74,12 +77,12 @@ class MainActivity : Activity() {
     private fun choose(title:String,items:List<String>,action:(Int)->Unit) {
         AlertDialog.Builder(this).setTitle(title).setItems(items.toTypedArray()){_,n->action(n);draw()}.show()
     }
-    private fun save(){
-        val bytes=model.snapshot()
-        worker.execute{
-            try{store.write(bytes)}catch(e:Exception){runOnUiThread{Toast.makeText(this,"Не удалось записать данные",Toast.LENGTH_LONG).show()}}
+    private val writer by lazy {
+        WorkspaceWriter(worker,store) {
+            runOnUiThread { Toast.makeText(applicationContext,"Не удалось записать данные",Toast.LENGTH_LONG).show() }
         }
     }
+    private fun save() = writer.request(model)
     private val store=object:Workspace.Store{
         private fun db()=openOrCreateDatabase("photon.db",MODE_PRIVATE,null).apply{
             execSQL("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY,payload BLOB NOT NULL)")
@@ -99,7 +102,7 @@ class MainActivity : Activity() {
         }
     }
     override fun onPause(){if(::model.isInitialized)save();super.onPause()}
-    override fun onDestroy(){worker.shutdown();super.onDestroy()}
+
     @Deprecated("Legacy navigation")
     override fun onBackPressed(){if(screen!="list"){screen="list";draw()}else if(server!=""){home()}else finish()}
     private fun home(){server="";screen="list";tab="";archive=false;search="";draw()}
@@ -145,6 +148,7 @@ class MainActivity : Activity() {
         return v
     }
     private fun draw(){
+        if(isDestroyed || isFinishing) return
         save()
         val root=box(true);root.setBackgroundColor(bg)
         root.setOnApplyWindowInsetsListener{view,insets->
@@ -248,12 +252,16 @@ class MainActivity : Activity() {
             card.addView(text(model.title(i),16))
             if(chat=="saved")card.addView(text(model.list("tags.$i").joinToString(" "){"#"+model.title(it)},12))
             card.setOnLongClickListener{
-                val actions=mutableListOf("Реакция ♥",if(model.list("saved").contains(i))"Убрать из избранного" else "В избранное")
+                val actions=mutableListOf("Реакция ♥","Переслать",if(model.list("saved").contains(i))"Убрать из избранного" else "В избранное")
                 if(chat=="saved")actions.add("Метки") else if(chat!="feed")actions.add("Ответить")
                 if(own&&chat!="saved")actions.addAll(listOf("Изменить","Удалить"))
                 choose("Сообщение",actions){k->when(actions[k]){
                     "Реакция ♥"->model.toggle("heart.$i")
                     "Ответить"->model.set("reply.$chat",i)
+                    "Переслать"->{
+                        val ids=model.list("chats")
+                        choose("Куда переслать",ids.map{model.title(it)}){model.forward(i,ids[it])}
+                    }
                     "Изменить"->ask("Сообщение",model.title(i)){model.set("title.$i",it)}
                     "Удалить"->model.delete(i)
                     "Метки"->{val ids=model.list("tags");choose("Метки",ids.map{model.title(it)}+"Новая метка"){j->

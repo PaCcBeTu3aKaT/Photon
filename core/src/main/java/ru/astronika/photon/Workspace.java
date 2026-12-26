@@ -21,7 +21,9 @@ public final class Workspace {
             seed("Георгий","georgiy","g");
         }
     }
-    public byte[] snapshot() {
+    Properties copyState() {return (Properties)data.clone();}
+    public byte[] snapshot() {return encode(copyState());}
+    static byte[] encode(Properties data) {
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         try {data.store(out,null);} catch(IOException ex){throw new IllegalStateException(ex);}
         return out.toByteArray();

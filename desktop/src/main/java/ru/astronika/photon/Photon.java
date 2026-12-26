@@ -21,6 +21,7 @@ import javafx.embed.swing.SwingFXUtils;
 public final class Photon extends Application {
     Workspace w;
     Database db;
+    WorkspaceWriter writer;
     final BorderPane root=new BorderPane();
     final ExecutorService io=Executors.newSingleThreadExecutor();
     final PauseTransition delay=new PauseTransition(Duration.millis(280));
@@ -33,6 +34,7 @@ public final class Photon extends Application {
         stage=window;
         db=new Database(smoke?Files.createTempDirectory("photon").resolve("test.db"):Path.of(System.getProperty("user.home"),".photon","mock.db"));
         w=new Workspace(db.read());
+        writer=new WorkspaceWriter(io,db,ex->Platform.runLater(()->info("Ошибка записи",ex.toString())));
         window.setTitle("Фотон   ·   Локальный макет");
         Scene scene=new Scene(root,1100,690);
         scene.getStylesheets().add(getClass().getResource("/photon.css").toExternalForm());
@@ -42,8 +44,7 @@ public final class Photon extends Application {
         if(smoke)Platform.runLater(this::test);
     }
     void save(){
-        byte[] snapshot=w.snapshot();
-        io.execute(()->{try{db.write(snapshot);}catch(Exception e){Platform.runLater(()->info("Ошибка записи",e.toString()));}});
+        writer.request(w);
     }
     public void stop(){delay.stop();if(w!=null)save();io.shutdown();}
     void change(){delay.playFromStart();draw();}
