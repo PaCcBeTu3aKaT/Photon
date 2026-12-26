@@ -52,3 +52,9 @@
 .combo-box .list-cell:hover { -fx-background-color:-select; }
 .recording-background:disabled, .recording-background .label:disabled, .recording-background .list-cell:disabled { -fx-opacity:1; }
 .emoji-text Text { -fx-fill:-ink; }
+.inspector { -fx-background-color:-side; }
+.inspector .button { -fx-padding:8 7; -fx-background-radius:4; }
+.list-cell:selected { -fx-background-color:-select; }
+.compose .text-area { -fx-background-radius:0; -fx-padding:1; }
+.compose .text-area .content { -fx-padding:7 4; }
+.menu-button { -fx-background-color:-select; }

@@ -7,3 +7,5 @@ dependencies {
     else testImplementation 'org.junit.platform:junit-platform-console-standalone:6.1.1'
 }
 test { useJUnitPlatform(); testLogging { events 'passed','failed';showStandardStreams=true } }
+// The offline SDK used for desktop smoke tests does not contain ZXing.
+if (!local) dependencies { runtimeOnly 'com.google.zxing:core:3.5.3' }

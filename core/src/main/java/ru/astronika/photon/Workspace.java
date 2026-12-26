@@ -6,6 +6,20 @@ import java.text.SimpleDateFormat;
 
 /** Platform-neutral local model. Storage and UI belong to the client. */
 public final class Workspace {
+    public final Discussions d=new Discussions(this);
+    public String account(){return account;}
+    public long number(String k){try{return Long.parseLong(get(k));}catch(NumberFormatException e){return 0;}}
+    public String value(String k,String fallback){return get(k).isEmpty()?fallback:get(k);}
+    public void username(String name){
+        name=name.replaceFirst("^@","");
+        if(!name.matches("[a-zA-Z][a-zA-Z0-9_]{2,31}"))throw new IllegalArgumentException("Адрес от 3 до 32 символов, латиница, цифры и _");
+        for(String id:accounts())if(!id.equals(account)&&name.equalsIgnoreCase(data.getProperty(id+".user")))throw new IllegalArgumentException("Адрес занят");
+        set("user",name);
+    }
+    public void first(String list,String id,int limit){
+        List<String> items=list(list);items.remove(id);items.add(0,id);
+        set(list,String.join(",",items.subList(0,Math.min(items.size(),limit))));
+    }
     public interface Store { byte[] read() throws Exception; void write(byte[] snapshot) throws Exception; }
     private final Properties data = new Properties();
     private String account="g";
@@ -53,20 +67,23 @@ public final class Workspace {
     }
     public String forward(String message,String destination){
         String source=get("origin."+message);
-        if(source.isEmpty()||!list("history."+source).contains(message)||!list("chats").contains(destination))
+        if(source.isEmpty()||!list("history."+source).contains(message)||!d.accessible(message)||!d.writable(destination)||flag("noCopy."+d.root(source)))
             throw new IllegalArgumentException("Сообщение или чат недоступны");
         String copy=append(destination,"Я",title(message),false);
-        for(String k:new String[]{"audio.","circle."})set(k+copy,get(k+message));
+        for(String k:new String[]{"audio.","circle.","files.","media.","alt.","video.","heading.","inline."})set(k+copy,get(k+message));
         return copy;
     }
-    private String append(String chat,String author,String text,boolean consumeDraft){
+    String append(String chat,String author,String text,boolean consumeDraft){
         if(text.trim().isEmpty())throw new IllegalArgumentException("Пустое сообщение");
         String i=create("history."+chat,text);
         set("author."+i,author);set("origin."+i,chat);
         set("time."+i,String.valueOf(System.currentTimeMillis()));
         if(consumeDraft){
-            set("reply."+i,get("reply."+chat));set("reply."+chat,"");set("draft."+chat,"");
+            set("reply."+i,get("reply."+chat));set("quote."+i,get("quote."+chat));set("quote."+chat,"");set("reply."+chat,"");set("draft."+chat,"");
         }
+        if(!author.equals("Я"))d.received(chat,i);
+        if(!d.parent(chat).isEmpty()&&author.equals("Я"))set("sub."+chat,"1");
+        if(chat.equals("saved"))d.mark(i,true);
         return i;
     }
     public String time(String item,String pattern){
@@ -89,6 +106,7 @@ public final class Workspace {
     public List<String> reactions(String msg){
         List<String> result=list("reactions."+msg);
         if(flag("heart."+msg)&&!result.contains("❤️"))result.add("❤️");
+        if(flag("popular"))result.sort(Comparator.comparingInt(key->-actors(msg,key).size()));
         return result;
     }
     public List<String> actors(String msg,String key){
@@ -97,8 +115,16 @@ public final class Workspace {
         return result;
     }
     public void react(String msg,String key){
-        if(get("origin."+msg).isEmpty()||(!list("custom").contains(key)&&Emoji.index(key)<0))
+        reaction(msg,key,!actors(msg,key).contains("Я"));
+    }
+    public void reaction(String msg,String key,boolean added){
+        if(!d.accessible(msg)||(!list("custom").contains(key)&&Emoji.index(key)<0))
             throw new IllegalArgumentException("Недоступная реакция");
+        if(actors(msg,key).contains("Я")==added)return;
+        String policy=get("reactionPolicy."+d.root(get("origin."+msg)));
+        if(added&&(policy.equals("Отключены")||policy.equals("Unicode")&&Emoji.custom(key)||policy.equals("Быстрые")&&!quick().contains(key)))
+            throw new IllegalArgumentException("Реакция не разрешена правилами");
+        if(added){first("recentEmoji",key,40);set("freq."+key,""+(number("freq."+key)+1));}
         String k="actors."+msg+"."+key;
         if(key.equals("❤️")&&flag("heart."+msg)){
             add(k,"Я");set("heart."+msg,"");
@@ -106,9 +132,19 @@ public final class Workspace {
         flip(k,"Я");
         if(list(k).isEmpty())remove("reactions."+msg,key);else add("reactions."+msg,key);
     }
+    public List<String> pins(String c){
+        List<String> ids=list("pins."+c);
+        String old=get("pinned."+c);
+        if(!old.isEmpty()&&!ids.contains(old))ids.add(0,old);
+        ids.removeIf(m->!get("origin."+m).equals(c)||!d.accessible(m));
+        return ids;
+    }
     public void pin(String msg){
-        String k="pinned."+get("origin."+msg);
-        set(k,get(k).equals(msg)?"":msg);
+        if(!d.accessible(msg))return;
+        String c=get("origin."+msg); List<String> ids=pins(c);
+        if(!ids.remove(msg))ids.add(0,msg);
+        set("pins."+c,String.join(",",ids));set("pinned."+c,ids.isEmpty()?"":ids.get(0));
+        set("pinIndex."+c,"0");
     }
     public void clearChat(String chat){
         for(String id:list("history."+chat))delete(id);
@@ -124,11 +160,14 @@ public final class Workspace {
     }
     public List<String> section(String c,String section){
         List<String> out=new ArrayList<>();
+        if(!d.visible(c))return out;
         for(String id:list("history."+c)){
             String t=title(id).toLowerCase(Locale.ROOT);
             boolean match=switch(section){
                 case "Ссылки" -> t.contains("https://")||t.contains("http://");
-                case "Файлы" -> t.contains("[файл ·");
+                case "Файлы" -> !get("files."+id).isEmpty()||t.contains("[файл ·");
+                case "Сохранено" -> list("saved").contains(id);
+                case "Фото","Видео","Аудио","GIF","Стикеры" -> get("media."+id).equals(section);
                 case "Голосовые" -> !get("audio."+id).isEmpty();
                 case "Кружочки" -> flag("circle."+id);
                 default -> false;
@@ -142,7 +181,12 @@ public final class Workspace {
     public void delete(String i){
         String audio=get("audio."+i);
         String chat=get("origin."+i);
-        if(get("pinned."+chat).equals(i))set("pinned."+chat,"");
+        if(pins(chat).contains(i))pin(i);
+        remove("inbox",i);remove("mentions."+chat,i);remove("unread."+chat,i);
+        String thread=get("thread."+i);
+        if(!thread.isEmpty())set("title."+thread,"Обсуждение удалённого сообщения");
+        for(String version:list("versions."+i))set("title."+version,"");
+        for(String k:new String[]{"quote","versions","files","note","heading","video","media","alt","transcript","inline"})set(k+"."+i,"");
         if(get("reply."+chat).equals(i))set("reply."+chat,"");
         for(String key:reactions(i))data.remove(account+".actors."+i+"."+key);
         data.remove(account+".reactions."+i);
@@ -152,21 +196,24 @@ public final class Workspace {
     }
     public List<String> messages(String chat,String filter,String tag){
         List<String> out=new ArrayList<>();
-        if(chat.equals("feed")){
-            for(String c:list("chats")) if(get("type."+c).equals("Канал")&&!flag("exclude."+c))out.addAll(list("history."+c));
-            out.sort(Comparator.comparingLong(i->Long.parseLong(get("time."+i))));
-        }else out=chat.equals("saved")?list("saved"):list("history."+chat);
+        if(d.feed(chat))out=d.posts(chat);
+        else if(chat.equals("saved"))out=d.saved();
+        else if(d.visible(chat))out=list("history."+chat);
+        if(get("discussionOrder."+chat).equals("Новые"))Collections.reverse(out);
+        if(get("discussionOrder."+chat).equals("Популярные"))out.sort(Comparator.comparingInt(m->{
+            int n=0;for(String k:reactions(m))n+=actors(m,k).size();return -n;
+        }));
         String q=filter.trim().toLowerCase(Locale.ROOT);
         if(q.isEmpty()&&tag.isEmpty())return out;
-        out.removeIf(i->(!tag.isEmpty()&&!list("tags."+i).contains(tag))||
-            !(title(i)+" "+get("author."+i)+" "+time(i,"dd.MM.yyyy")+" "+title(get("origin."+i))).toLowerCase(Locale.ROOT).contains(q));
+        Search search=new Search(this,q,java.time.ZoneId.systemDefault());
+        out.removeIf(i->(!tag.isEmpty()&&!list("tags."+i).contains(tag))||!search.matches(i));
         return out;
     }
     public List<String> chats(String tab,boolean archive,String query){
         List<String> result=list("chats");
-        result.removeIf(c->flag("arch."+c)!=archive||(!tab.isEmpty()&&!list("group."+tab).contains(c))||
+        result.removeIf(c->flag("arch."+c)!=archive||!d.visible(c)||!d.matches(tab,c)||
             !(title(c).toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))||!messages(c,query,"").isEmpty()));
-        return result;
+        d.sort(result,tab);return result;
     }
     public String last(String c){List<String> l=list("history."+c);return l.isEmpty()?"":l.get(l.size()-1);}
     public List<String> accounts(){return split(data.getProperty("accounts"));}
@@ -175,7 +222,10 @@ public final class Workspace {
     public void newAccount(String name){String i=id();data.setProperty("accounts",data.getProperty("accounts")+","+i);switchTo(i);set("name",name);set("user","user_"+i.substring(0,6));}
     public String server(String name){
         String s=create("servers",name);
-        for(String n:new String[]{"Общий","Объявления","Предложения"}) create("rooms."+s,n);
+        for(String n:new String[]{"Общий","Объявления","Предложения"}){
+            String room=create("rooms."+s,n);
+            set("type."+room,n.equals("Предложения")?"Форум":n.equals("Общий")?"Текстовая":n);
+        }
         return s;
     }
     private void seed(String name,String handle,String key){
@@ -199,6 +249,7 @@ public final class Workspace {
         add("saved",m);add("saved",last);add("tags."+m,create("tags","Разработка"));create("tags","Учёба");
         String old=chat("Летняя практика","Группа");toggle("arch."+old);send(old,"Анна","Спасибо всем за участие!");
         String s=server("Астроника");send(list("rooms."+s).get(0),"Максим","Предлагаю обсудить обе версии на созвоне.");
+        for(String chat:list("chats"))d.read(chat);
         String sf=create("serverFolders","Учёба");set("sf."+server("Колледж"),sf);server("Друзья");
     }
 }

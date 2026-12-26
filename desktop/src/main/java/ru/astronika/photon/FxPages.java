@@ -1,0 +1,144 @@
+package ru.astronika.photon;
+
+import java.util.*;
+import java.util.function.*;
+import java.util.concurrent.*;
+import java.nio.file.*;
+import java.time.*;
+import javafx.application.Platform;
+import javafx.geometry.*;
+import javafx.scene.control.*;
+import javafx.scene.image.*;
+import javafx.scene.layout.*;
+import javafx.stage.FileChooser;
+import javafx.animation.PauseTransition;
+import javafx.util.Duration;
+
+final class FxPages implements Pages.Host {
+    final Photon a;
+    final Workspace w;
+    final Pages pages;
+    final Deque<Supplier<Pages.Page>> stack=new ArrayDeque<>();
+    private final ScrollPane scroll;
+    private Future<?> pending;
+    private long serial;
+    FxPages(Photon app){
+        a=app;w=a.w;pages=new Pages(w,this);
+        scroll=a.scroll(new VBox());scroll.setPrefWidth(334);scroll.setMinWidth(264);
+        scroll.getStyleClass().add("inspector");
+    }
+    void guard(Runnable r){
+        try{r.run();}catch(DateTimeException e){a.info("Дата и время","Введите гггг-мм-дд чч:мм и часовой пояс, например Asia/Irkutsk");}
+        catch(IllegalArgumentException ex){a.info("Фотон",ex.getMessage());}
+    }
+    public void show(Supplier<Pages.Page> page){
+        if(a.root.getRight()!=scroll)stack.clear();
+        stack.push(page);render(0);
+    }
+    private void mount(VBox box,double top){
+        box.setPadding(new Insets(12));box.setFillWidth(true);
+        scroll.setContent(box);
+        a.root.setRight(scroll);a.layoutPanels();
+        Platform.runLater(()->scroll.setVvalue(top));
+    }
+    HBox header(String name){
+        var h=a.row();
+        if(stack.size()>1)h.getChildren().add(a.icon("arrow_left","Назад",()->{stack.pop();render(0);}));
+        Label title=a.title(name);title.setTooltip(new Tooltip(name));title.setMinWidth(0);
+        h.getChildren().addAll(title,a.gap(),a.icon("x","Закрыть",this::close));return h;
+    }
+    void render(double pos){
+        if(stack.isEmpty())return;
+        Pages.Page p=stack.peek().get();VBox box=a.col(header(p.title));
+        if(p.title.equals("Мой профиль")){
+            for(String key:new String[]{"banner","avatar"})if(!w.get(key).isEmpty()){
+                ImageView v=new ImageView(new Image(a.media.resolve(w.get(key)).toUri().toString(),key.equals("avatar")?80:260,95,true,true,true));
+                box.getChildren().add(v);
+            }
+        }
+        for(Pages.Entry item:p.rows){
+            if(item.action==null){
+                Label label=a.dim(item.text);label.setWrapText(true);label.setMaxWidth(286);box.getChildren().add(label);
+            }else{
+                Button b=a.btn(item.text,()->guard(item.action));b.setAlignment(Pos.CENTER_LEFT);b.setMaxWidth(Double.MAX_VALUE);
+                b.setWrapText(true);b.setMinHeight(Region.USE_PREF_SIZE);box.getChildren().add(b);
+            }
+        }
+        mount(box,pos);
+    }
+    public void close(){stack.clear();serial++;if(pending!=null)pending.cancel(true);a.change();}
+    public void refresh(){double top=scroll.getVvalue();a.change();render(top);}
+    public void open(String c,String m){stack.clear();a.go(c,m);}
+    public void confirm(String q,Runnable yes){if(a.confirm(q,"Подтвердить"))yes.run();}
+    public void copy(String text){a.copy(text);}
+    public void input(String name,String value,Consumer<String> done){
+        Dialog<String> dialog=new Dialog<>();a.style(dialog);dialog.setTitle(name);
+        TextArea t=new TextArea(value);t.setPrefRowCount(name.equals("Текст")?16:4);t.setWrapText(true);t.setPrefColumnCount(42);
+        dialog.getDialogPane().setContent(a.col(a.title(name),t));dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK,ButtonType.CANCEL);
+        dialog.setResultConverter(b->b==ButtonType.OK?t.getText():null);
+        dialog.showAndWait().ifPresent(s->guard(()->done.accept(s)));
+    }
+    public void export(String file,String text){
+        FileChooser picker=new FileChooser();picker.setInitialFileName(file);
+        var target=picker.showSaveDialog(a.stage);if(target==null)return;
+        a.io.execute(()->{try{Files.writeString(target.toPath(),text);}catch(Exception e){Platform.runLater(()->a.info("Экспорт",e.toString()));}});
+    }
+    public void qr(String address){
+        try{
+            int n=240;WritableImage image=new WritableImage(n,n);image.getPixelWriter().setPixels(0,0,n,n,PixelFormat.getIntArgbInstance(),ProfileCode.pixels(address,n),0,n);
+            var dialog=new Dialog<Void>();a.style(dialog);dialog.setTitle("Публичная ссылка");
+            dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+            dialog.getDialogPane().setContent(a.col(new ImageView(image),a.btn(address,()->copy(address))));dialog.showAndWait();
+        }catch(Exception e){a.info("QR недоступен в автономном SDK",address);}
+    }
+    public void picture(String key){a.attachments.picture(key,this::refresh);}
+    public void search(String scope,String initial){
+        stack.clear();VBox results=a.col();TextField q=new TextField(initial);q.setPromptText("Слова или «точная фраза»");
+        ComboBox<String> order=new ComboBox<>();order.getItems().addAll("Новые","Старые","Релевантность");order.setValue("Новые");
+        DatePicker from=new DatePicker(),until=new DatePicker();from.setPromptText("С даты");until.setPromptText("По дату");
+        from.setPrefWidth(135);until.setPrefWidth(135);
+        int[] start={0};PauseTransition pause=new PauseTransition(Duration.millis(190));
+        String account=w.account();
+        Supplier<String> query=()->q.getText()+(from.getValue()==null?"":" с:"+from.getValue())+(until.getValue()==null?"":" по:"+until.getValue());
+        Runnable run=new Runnable(){public void run(){
+            long request=++serial;if(pending!=null)pending.cancel(true);
+            String filter=query.get(),sort=order.getValue();int offset=start[0];
+            pause.setOnFinished(e->{
+                if(request!=serial||q.getScene()==null||!w.account().equals(account))return;
+                var state=w.copyState();
+                pending=a.work.submit(()->{
+                    try{
+                        Workspace snapshot=new Workspace(Workspace.encode(state));
+                        var ids=new Search(snapshot,filter,ZoneId.systemDefault()).page(scope,sort,offset,31);
+                        Platform.runLater(()->{
+                            if(request!=serial||!w.account().equals(account))return;
+                            results.getChildren().clear();
+                            if(ids.isEmpty())results.getChildren().add(a.dim("Совпадений нет"));
+                            for(String m:ids.subList(0,Math.min(ids.size(),30)))if(w.d.accessible(m)){
+                                String c=w.get("origin."+m);
+                                Button b=a.btn(w.d.path(c)+"\n"+pages.summary(m),()->{
+                                    if(w.d.accessible(m)){a.go(c,m);mount((VBox)scroll.getContent(),scroll.getVvalue());}
+                                });
+                                b.setWrapText(true);b.setAlignment(Pos.CENTER_LEFT);b.setMaxWidth(295);results.getChildren().add(b);
+                            }
+                            if(offset>0)results.getChildren().add(a.btn("Предыдущие",()->{start[0]-=30;run();}));
+                            if(ids.size()>30)results.getChildren().add(a.btn("Далее",()->{start[0]+=30;run();}));
+                        });
+                    }catch(Exception ex){Platform.runLater(()->{if(request==serial)results.getChildren().setAll(a.dim("Проверьте фильтры и даты (гггг-мм-дд)"));});}
+                });
+            });pause.playFromStart();
+        }};
+        Runnable reset=()->{start[0]=0;run.run();};
+        q.textProperty().addListener((o,x,y)->reset.run());from.setOnAction(e->reset.run());until.setOnAction(e->reset.run());order.setOnAction(e->reset.run());
+        MenuButton hints=new MenuButton("Фильтры");
+        for(String t:new String[]{"от:@","в:","тип:pdf","метка:","есть:ссылка","есть:закреп","есть:реакция","есть:я","есть:новое","есть:упоминание"}){
+            MenuItem m=new MenuItem(t);m.setOnAction(e->{q.appendText(" "+t);q.requestFocus();});hints.getItems().add(m);
+        }
+        VBox content=a.col(header("Поиск"),a.dim("Локально · "+(scope.isEmpty()?"Все чаты":w.d.path(scope))),q,a.row(from,until),a.row(order,hints),
+            a.row(a.btn("Везде",()->search("",q.getText())),a.btn("Сохранить",()->{
+                if(query.get().isBlank())return;
+                String id=w.create("queries",query.get());w.set("scope."+id,scope);w.add("short",id);a.save();
+            })),results);
+        mount(content,0);q.requestFocus();run.run();
+    }
+}

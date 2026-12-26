@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 env:
-  TAG: v0.1.0-mock.3
+  TAG: v0.1.0-mock.4
 jobs:
   desktop:
     strategy:
@@ -47,7 +47,7 @@ jobs:
       - name: Package native launcher and runtime
         shell: pwsh
         run: |
-          jpackage --type app-image --input desktop/build/install/desktop/lib --main-jar desktop.jar --main-class ru.astronika.photon.Launch --name Photon --app-version 3 --dest out --add-modules java.desktop,java.sql,java.xml,jdk.unsupported,java.logging,java.naming,java.management,jdk.charsets,java.scripting,jdk.unsupported.desktop --java-options '--enable-native-access=ALL-UNNAMED'
+          jpackage --type app-image --input desktop/build/install/desktop/lib --main-jar desktop.jar --main-class ru.astronika.photon.Launch --name Photon --app-version 4 --dest out --add-modules java.desktop,java.sql,java.xml,jdk.unsupported,java.logging,java.naming,java.management,jdk.charsets,java.scripting,jdk.unsupported.desktop --java-options '--enable-native-access=ALL-UNNAMED'
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $file = "Photon-$env:TAG-$env:TARGET"
           New-Item -ItemType Directory -Path dist

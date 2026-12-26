@@ -37,6 +37,7 @@ final class Voice {
         clock.setCycleCount(Animation.INDEFINITE);
         update();
     }
+    boolean active(){return locked;}
     StackPane control(){return slot;}
     void update(){
         if(locked)return;

@@ -58,7 +58,7 @@ final class ChatEmoji {
         return b;
     }
     void toggle(String msg,String key){
-        w.react(msg,key);app.save();app.history.refresh();
+        try{w.react(msg,key);}catch(IllegalArgumentException ex){app.info("Реакции",ex.getMessage());return;}app.save();app.history.refresh();
     }
     CustomMenuItem strip(ContextMenu menu,String msg){
         HBox row=app.row();row.setSpacing(1);
@@ -135,6 +135,7 @@ final class ChatEmoji {
         grid.setMinSize(356,286);
         VBox body=app.col(search,app.row(group,app.gap(),add),grid,app.row(back,position,app.gap(),next),app.dim("ПКМ по эмодзи добавляет его в быстрые реакции"));
         add.setVisible(msg!=null);add.setManaged(msg!=null);
+        if(msg==null)body.getChildren().add(0,app.row(app.title("Эмодзи"),app.btn("Стикеры",()->{dialog.close();app.attachments.library(app.current(),"Стикеры");}),app.btn("GIF",()->{dialog.close();app.attachments.library(app.current(),"GIF");})));
         refresh.run();dialog.getDialogPane().setContent(body);dialog.showAndWait();
     }
     private void importEmoji(ComboBox<String> group){
