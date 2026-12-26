@@ -22,7 +22,7 @@ jobs:
             target: Windows-10-11-x64
           - os: macos-15
             target: macOS-arm64
-          - os: macos-15-intel
+          - os: macos-15
             target: macOS-x64
           - os: ubuntu-latest
             target: Linux-x64
@@ -36,6 +36,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '27'
+          architecture: ${{ matrix.target == 'macOS-arm64' && 'aarch64' || 'x64' }}
       - uses: gradle/actions/setup-gradle@v4
       - name: Test core and launch JavaFX
         shell: bash
@@ -53,8 +54,11 @@ jobs:
           if ($IsLinux) {
             tar czf "dist/$file.tar.gz" -C out Photon
           } elseif ($IsMacOS) {
-            $arch = (uname -m)
-            if (($arch -eq 'arm64') -ne ($env:TARGET -eq 'macOS-arm64')) { throw 'Unexpected runner architecture' }
+            $arch = if ($env:TARGET -eq 'macOS-arm64') { 'arm64' } else { 'x86_64' }
+            foreach ($binary in @('out/Photon.app/Contents/MacOS/Photon','out/Photon.app/Contents/runtime/Contents/Home/lib/server/libjvm.dylib')) {
+              lipo -verify_arch $arch $binary
+              if ($LASTEXITCODE -ne 0) { throw "Unexpected architecture for $binary" }
+            }
             codesign --force --deep --sign - out/Photon.app
             if ($LASTEXITCODE -ne 0) { exit 1 }
             codesign --verify --deep --strict out/Photon.app
@@ -133,5 +137,9 @@ jobs:
           - Linux x64 — запустите Photon/bin/Photon.
           В настольные архивы входит Java. В этой версии объединены фоновые записи SQLite и добавлена пересылка на Android.
           NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists. Preserving published files."
+            exit 0
+          fi
           gh release create "$TAG" Photon-* SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "Фотон $TAG" --notes-file ../notes.md
           gh release view "$TAG" --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,files:[.assets[].name]}'
