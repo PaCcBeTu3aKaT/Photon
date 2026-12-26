@@ -45,4 +45,19 @@ class ChatTest {
         w.delete(msg);assertTrue(deleted.isEmpty());
         w.delete(copy);assertEquals(java.util.List.of("voice-42.wav"),deleted);
     }
+    @Test void bothIconSetsHaveVisiblePixels() throws Exception {
+        try(var stream=IconSheet.class.getResourceAsStream("/icons.png")){
+            var image=javax.imageio.ImageIO.read(stream);
+            int size=IconSheet.SIZE;
+            assertEquals(size*2,image.getHeight());
+            assertEquals(IconSheet.offset("circle_check")+size,image.getWidth());
+            for(int y=0;y<image.getHeight();y+=size){
+                for(int x=0;x<image.getWidth();x+=size){
+                    int[] pixels=image.getRGB(x,y,size,size,null,0,size);
+                    assertTrue(java.util.Arrays.stream(pixels).anyMatch(p->(p>>>24)>128),
+                        "Empty icon at "+x+", "+y);
+                }
+            }
+        }
+    }
 }

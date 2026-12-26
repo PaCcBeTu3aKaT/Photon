@@ -96,15 +96,15 @@ jobs:
           mkdir dist
           apk="dist/Photon-$TAG-Android.apk"
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          unzip -p "$apk" icons.png > "$RUNNER_TEMP/icons.png"
-          unzip -p "$apk" emoji.tsv > "$RUNNER_TEMP/emoji.tsv"
-          cmp core/src/main/resources/icons.png "$RUNNER_TEMP/icons.png"
-          cmp core/src/main/resources/emoji.tsv "$RUNNER_TEMP/emoji.tsv"
           key="$RUNNER_TEMP/preview.jks"
           export PASS=$(openssl rand -hex 24)
           keytool -genkeypair -keystore "$key" -alias preview -storepass:env PASS -keypass:env PASS -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=Photon Preview"
           "$tools/apksigner" sign --ks "$key" --ks-pass env:PASS --out "$apk" android/build/outputs/apk/release/android-release-unsigned.apk
           "$tools/apksigner" verify --verbose "$apk"
+          unzip -p "$apk" icons.png > "$RUNNER_TEMP/icons.png"
+          unzip -p "$apk" emoji.tsv > "$RUNNER_TEMP/emoji.tsv"
+          cmp core/src/main/resources/icons.png "$RUNNER_TEMP/icons.png"
+          cmp core/src/main/resources/emoji.tsv "$RUNNER_TEMP/emoji.tsv"
           rm -f "$key"
       - uses: actions/upload-artifact@v4
         with:
