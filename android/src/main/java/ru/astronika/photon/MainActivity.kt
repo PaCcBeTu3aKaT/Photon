@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
             })
     }
     override fun onDestroy(){
-        live.disconnect();netWorker.shutdownNow();panelDialog?.dismiss();super.onDestroy()
+        live.disconnect();thumbs.close();netWorker.shutdownNow();panelDialog?.dismiss();super.onDestroy()
     }
     private val routes=java.util.ArrayDeque<java.util.function.Supplier<Pages.Page>>()
     private var panelDialog:AlertDialog?=null
@@ -64,6 +64,14 @@ class MainActivity : ComponentActivity() {
         val page=routes.peek()!!.get()
         val content=box().apply{setBackgroundColor(bg)}
         val scroll=ScrollView(this).apply{addView(content)}
+        if(page.title=="Мой профиль"){
+            if(model.get("banner")!=""){
+                val banner=ImageView(this)
+                thumbs.display(java.io.File(mediaDir,model.get("banner")),1080,banner)
+                content.addView(banner,-1,dp(90))
+            }
+            content.addView(avatar("avatar",model.get("name")){mobile.picture("avatar")},dp(72),dp(72))
+        }
         for(row in page.rows){
             val action=row.action
             if(action==null)content.addView(text(row.text,14).apply{setTextColor(dim)})
@@ -158,6 +166,97 @@ class MainActivity : ComponentActivity() {
         body.addView(ScrollView(this).apply{addView(results)})
         q.watch{run(0)};dialog.setOnDismissListener{future?.cancel(true)};dialog.show();run(0)
     }
+    private val thumbs by lazy{Thumbnails(this)}
+    private fun avatar(key:String,fallback:String,action:()->Unit):View{
+        val file=model.get(key)
+        if(file.isEmpty())return text(fallback.take(1),16,action).apply{
+            setPadding(0,0,0,0);background=shape(accent,40);gravity=Gravity.CENTER;contentDescription=fallback
+        }
+        val view=ImageView(this).apply{
+            background=shape(accent,55);clipToOutline=true;scaleType=ImageView.ScaleType.CENTER_CROP
+            contentDescription=fallback;setOnClickListener{action()}
+        }
+        thumbs.display(java.io.File(mediaDir,file),256,view);return view
+    }
+    private fun gallery(id:String,start:Int){
+        val files=model.list("files.$id")
+        var index=start
+        val display=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=model.get("alt.$id")}
+        val nav=box(true)
+        val title=text("",14)
+        val body=box().apply{setBackgroundColor(bg);addView(title);addView(display,-1,resources.displayMetrics.heightPixels/2);addView(nav)}
+        val dialog=AlertDialog.Builder(this).setView(body).create()
+        fun show(){
+            val file=files[index]
+            display.scaleX=1f;display.scaleY=1f
+            title.text=model.title(file)
+            thumbs.display(java.io.File(mediaDir,model.get("file.$file")),1800,display)
+        }
+        display.setOnClickListener{
+            val zoom=if(display.scaleX>1f)1f else 2f
+            display.scaleX=zoom;display.scaleY=zoom
+        }
+        nav.addView(text("‹",22){index=(index+files.size-1)%files.size;show()})
+        nav.addView(text("Сохранить",14){saveAttachment(files[index])})
+        nav.addView(text("К сообщению",14){dialog.dismiss();toMessage(model.get("origin.$id"),id)})
+        nav.addView(text("›",22){index=(index+1)%files.size;show()})
+        show();dialog.show()
+    }
+    private fun crop(file:java.io.File,key:String){
+        val current=model.account()
+        netWorker.execute{
+            val image=Thumbnails.decode(file,1536)
+            runOnUiThread{
+                if(image==null||isDestroyed||model.account()!=current){file.delete();if(!isDestroyed)toast("Не удалось прочитать изображение");return@runOnUiThread}
+                val banner=key=="banner"
+                val ratio=if(banner)3 else 1
+                val side=minOf(resources.displayMetrics.widthPixels*2/3,resources.displayMetrics.heightPixels/3)
+                val display=ImageView(this).apply{
+                    scaleType=ImageView.ScaleType.MATRIX
+                    if(!banner){background=shape(accent,side);clipToOutline=true}
+                }
+                display.setImageBitmap(image)
+                val zoom=SeekBar(this).apply{max=300;contentDescription="Масштаб"}
+                val x=SeekBar(this).apply{max=100;progress=50;contentDescription="Положение по горизонтали"}
+                val y=SeekBar(this).apply{max=100;progress=50;contentDescription="Положение по вертикали"}
+                val rect=android.graphics.Rect()
+                fun adjust(){
+                    val w=(minOf(image.width,image.height*ratio)/(1+zoom.progress/100f)).toInt().coerceAtLeast(1)
+                    val h=(w/ratio).coerceAtLeast(1)
+                    val left=(image.width-w)*x.progress/100
+                    val top=(image.height-h)*y.progress/100
+                    rect.set(left,top,left+w,top+h)
+                    display.imageMatrix=android.graphics.Matrix().apply{
+                        setRectToRect(android.graphics.RectF(rect),android.graphics.RectF(0f,0f,side.toFloat(),side.toFloat()/ratio),android.graphics.Matrix.ScaleToFit.FILL)
+                    }
+                }
+                val listener=object:SeekBar.OnSeekBarChangeListener{
+                    override fun onProgressChanged(view:SeekBar,value:Int,fromUser:Boolean){adjust()}
+                    override fun onStartTrackingTouch(view:SeekBar){}
+                    override fun onStopTrackingTouch(view:SeekBar){}
+                }
+                val body=box().apply{
+                    gravity=Gravity.CENTER_HORIZONTAL;addView(display,side,side/ratio)
+                    for(bar in listOf(zoom,x,y)){addView(bar,-1,dp(45));bar.setOnSeekBarChangeListener(listener)}
+                }
+                adjust()
+                AlertDialog.Builder(this).setTitle("Кадрирование").setView(body)
+                    .setNegativeButton("Отмена"){_,_->file.delete()}.setOnCancelListener{file.delete()}
+                    .setPositiveButton("Применить"){_,_->
+                        netWorker.execute{
+                            val ok=runCatching{
+                                val cropped=android.graphics.Bitmap.createBitmap(image,rect.left,rect.top,rect.width(),rect.height())
+                                file.outputStream().use{out->check(cropped.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))}
+                            }.isSuccess
+                            runOnUiThread{
+                                if(ok&&!isDestroyed&&current==model.account()){model.set(key,file.name);mobile.refresh()}
+                                else file.delete()
+                            }
+                        }
+                    }.show()
+            }
+        }
+    }
     private fun pickFile(mime:String,code:Int){
         importAccount=model.account();importTarget=chat
         startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{
@@ -178,7 +277,7 @@ class MainActivity : ComponentActivity() {
                     contentResolver.openInputStream(uri)!!.use{src->file.outputStream().use{out->src.copyTo(out)}}
                     runOnUiThread{
                         if(isDestroyed||model.account()!=account){file.delete()}
-                        else if(code==63){model.set(pictureKey,file.name);mobile.refresh()}
+                        else if(code==63)crop(file,pictureKey)
                         else if(model.d.writable(c)){
                             val m=model.send(c,"Я",caption.ifBlank{name})
                             val id=model.create("files.$m",name);model.set("file.$id",file.name)
@@ -340,12 +439,12 @@ class MainActivity : ComponentActivity() {
         chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
     private fun account(id:String){
         val target=runCatching{ProfileStore.directory(filesDir,id)}.getOrElse{toast("Ошибка хранилища");finish();return}
-        live.disconnect();player?.release();player=null;routes.clear();model.switchTo(id);mediaDir=target
+        live.disconnect();player?.release();player=null;routes.clear();thumbs.clear();model.switchTo(id);mediaDir=target
         call="";chat="";tab="";archive=false;search="";home()
     }
     private fun accounts(){
         val ids=model.accounts()
-        choose("Аккаунты",ids.map{model.accountName(it)}+"Добавить аккаунт"){n->
+        choose("Аккаунты",ids.map{model.accountName(it)+"   "+model.unread(it)}+"Добавить аккаунт"){n->
             if(n<ids.size)account(ids[n]) else ask("Имя"){model.newAccount(it);account(model.account())}
         }
     }
@@ -386,12 +485,12 @@ class MainActivity : ComponentActivity() {
         v.scrolling(links)
         if(call!="")v.addView(icon(R.drawable.ic_phone_off,"Завершить звонок",true){call="";draw()})
         v.addView(icon(R.drawable.ic_settings,"Настройки"){screen="settings";draw()})
-        v.addView(text(model.get("name").take(1),16){
+        v.addView(avatar("avatar",model.value("nickname",model.get("name"))){
             choose(model.get("name"),listOf("Профиль","Аккаунты","Настройки","Все действия")){when(it){
                 0->panel{pages.profile()};1->accounts();2->screen="settings";else->panel{pages.home()}
             }}
         }.apply{
-            gravity=Gravity.CENTER;background=shape(accent,30);setOnLongClickListener{accounts();true}
+            setOnLongClickListener{accounts();true}
         },dp(48),dp(48))
         return v
     }
@@ -418,9 +517,7 @@ class MainActivity : ComponentActivity() {
             else->if(server!="")model.title(server) else if(archive)"Архив" else "Сообщения"
         }
         val contact=screen=="chat"&&chat!="feed"&&chat!="saved"
-        if(contact)h.addView(text(title.take(1),16){details()}.apply{
-            setPadding(0,0,0,0);background=shape(accent,24);gravity=Gravity.CENTER
-        },dp(36),dp(36))
+        if(contact)h.addView(avatar("avatar.$chat",title){details()},dp(36),dp(36))
         h.fill(text(title,17).apply{
             maxLines=1;ellipsize=TextUtils.TruncateAt.END
             if(contact)setOnClickListener{details()}
@@ -486,7 +583,7 @@ class MainActivity : ComponentActivity() {
                 }
                 for(c in chats.filter{model.get("folder.$it")==f}){
                     val r=box(true);r.setPadding(dp(6),dp(5),dp(6),dp(5))
-                    r.addView(text(model.title(c).take(1)).apply{gravity=Gravity.CENTER;background=shape(accent,24)},dp(40),dp(40))
+                    r.addView(avatar("avatar.$c",model.title(c)){open(c)},dp(40),dp(40))
                     r.fill(box().apply{
                         addView(text(model.title(c),16).apply{maxLines=1;setPadding(dp(9),dp(4),0,0)})
                         addView(text(Markup.preview(model,model.title(model.last(c))),13).apply{setTextColor(dim);maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(9),dp(3),0,dp(6))})
@@ -547,7 +644,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun detailsPage(v:LinearLayout){
         val content=box()
-        content.addView(text(model.title(chat).take(1),26).apply{gravity=Gravity.CENTER;background=shape(accent,40)},
+        content.addView(avatar("avatar.$chat",model.title(chat)){mobile.picture("avatar.$chat")},
             LinearLayout.LayoutParams(dp(72),dp(72)).apply{gravity=Gravity.CENTER_HORIZONTAL})
         content.addView(text(model.title(chat),21).apply{gravity=Gravity.CENTER})
         for(k in listOf("handle","bio")){
@@ -561,7 +658,8 @@ class MainActivity : ComponentActivity() {
         if(model.get("type.$chat")=="Контакт"&&!model.flag("blocked.$chat"))
             content.addView(text("Позвонить · макет"){call=model.title(chat);screen="chat";draw()})
         content.addView(text("Поиск в переписке"){findMessages()})
-        for(section in listOf("Файлы","Ссылки","Голосовые","Кружочки")){
+        content.addView(text("Управление и обсуждения"){panel{pages.chat(chat)}})
+        for(section in listOf("Фото","Видео","Аудио","Файлы","Ссылки","Голосовые","Кружочки","Сохранено")){
             val ids=model.section(chat,section)
             content.addView(text("$section    "+ids.size,15).apply{
                 if(ids.isEmpty())setTextColor(dim) else setOnClickListener {
@@ -859,7 +957,16 @@ class MainActivity : ComponentActivity() {
                 if(model.d.accessible(ref)){model.set("return.$chat",i);toMessage(model.get("origin.$ref"),ref)}
             })
             if(model.get("heading.$i")!="")card.addView(text(model.get("heading.$i"),19))
-            for(file in model.list("files.$i"))card.addView(text("▸ "+model.title(file),14){saveAttachment(file)})
+            for((index,file) in model.list("files.$i").withIndex()){
+                if(model.get("media.$i") in listOf("Фото","Стикеры","GIF")){
+                    val picture=ImageView(this@MainActivity).apply{
+                        contentDescription=model.value("alt.$i",model.title(file));setOnClickListener{gallery(i,index)}
+                        setOnLongClickListener{messageMenu(i,own);true}
+                    }
+                    thumbs.display(java.io.File(mediaDir,model.get("file.$file")),640,picture)
+                    card.addView(picture,dp(165),dp(155))
+                }else card.addView(text("▸ "+model.title(file),14){saveAttachment(file)})
+            }
             val line=box(true)
             val movie=model.get("video.$i")
             if(movie!=""){

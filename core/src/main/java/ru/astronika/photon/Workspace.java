@@ -217,6 +217,15 @@ public final class Workspace {
     }
     public String last(String c){List<String> l=list("history."+c);return l.isEmpty()?"":l.get(l.size()-1);}
     public List<String> accounts(){return split(data.getProperty("accounts"));}
+    public int unread(String id){
+        if(!accounts().contains(id))return 0;
+        int n=0;
+        for(String key:data.stringPropertyNames())if(key.startsWith(id+".unread.")&&!data.getProperty(key).isEmpty()){
+            String chat=key.substring((id+".unread.").length());
+            if(!"1".equals(data.getProperty(id+".quiet."+chat))&&!"1".equals(data.getProperty(id+".revoked."+chat)))n+=split(data.getProperty(key)).size();
+        }
+        return n;
+    }
     public String accountName(String id){return data.getProperty(id+".name");}
     public void switchTo(String id){if(accounts().contains(id)){account=id;data.setProperty("current",id);}}
     public void newAccount(String name){String i=id();data.setProperty("accounts",data.getProperty("accounts")+","+i);switchTo(i);set("name",name);set("user","user_"+i.substring(0,6));}

@@ -225,8 +225,28 @@ public final class Photon extends Application {
     Button badge(String text,String tip,Runnable r){
         Button b=cls(btn(text.isEmpty()?"?":text.substring(0,1).toUpperCase(Locale.ROOT),r),"avatar");b.setPrefSize(40,40);b.setMinSize(40,40);b.setTooltip(new Tooltip(tip));return b;
     }
+    Button avatar(String key,String name,String hint,Runnable action){
+        Button b=badge(name,hint,action);
+        String mediaId=w.get(key);
+        if(!mediaId.isEmpty()&&mediaId.matches("[0-9a-f-]{36}[.]png")){
+            Image image=new Image(media.resolve(mediaId).toUri().toString(),96,96,true,true,true);
+            ImageView v=new ImageView(image);
+            v.setFitWidth(38);v.setFitHeight(38);v.setClip(new javafx.scene.shape.Circle(19,19,19));
+            b.setGraphic(v);b.setText("");b.setPadding(Insets.EMPTY);b.setAccessibleText(hint);
+            image.errorProperty().addListener((o,old,failed)->{if(failed){b.setGraphic(null);b.setText(name.isEmpty()?"?":name.substring(0,1));}});
+        }
+        return b;
+    }
+    void accountMenu(Button anchor){
+        ContextMenu menu=new ContextMenu();
+        menu.getItems().add(act("Профиль",()->panels.show(pages::profile)));
+        menu.getItems().add(act("Настройки",()->{page="Настройки";draw();}));
+        menu.getItems().add(new SeparatorMenuItem());
+        for(String id:w.accounts())menu.getItems().add(act((id.equals(w.account())?"✓  ":"")+w.accountName(id)+"    "+w.unread(id),()->{w.switchTo(id);resetAccount();}));
+        menu.show(anchor,Side.TOP,0,0);
+    }
     void serverIcon(VBox v,String s){
-        Button b=badge(w.title(s),w.title(s),()->enter(s));if(server.equals(s))cls(b,"active");drag(b,"servers",s);
+        Button b=avatar("avatar."+s,w.title(s),w.title(s),()->enter(s));if(server.equals(s))cls(b,"active");drag(b,"servers",s);
         Menu folders=new Menu("Папка сервера");folders.getItems().add(act("Без папки",()->w.set("sf."+s,"")));
         for(String f:w.list("serverFolders"))folders.getItems().add(act(w.title(f),()->w.set("sf."+s,f)));
         popup(b,folders,act("Ярлык на панели",()->w.flip("short",s)),act("Переименовать",()->rename(s)));v.getChildren().add(b);
@@ -257,7 +277,9 @@ public final class Photon extends Application {
             act("Ярлык избранного",()->w.flip("short","saved")),act("Ярлык ленты",()->w.flip("short","feed")))));
         v.getChildren().add(scroll(links));
         if(!call.isEmpty())v.getChildren().addAll(icon(w.flag("mute")?"mic_off":"mic","Микрофон · макет",()->{w.toggle("mute");change();}),icon("phone_off","Завершить · "+call,()->{call="";draw();}));
-        v.getChildren().addAll(icon("settings","Настройки",()->{page="Настройки";draw();}),badge(w.get("name"),"Профиль · "+w.get("name"),()->{page="Профиль";draw();}));return v;
+        Button profile=avatar("avatar",w.value("nickname",w.get("name")),"Профиль · "+w.get("name"),()->{});
+        profile.setOnAction(e->accountMenu(profile));
+        v.getChildren().addAll(icon("settings","Настройки",()->{page="Настройки";draw();}),profile);return v;
     }
     String name(String c){return c.equals("saved")?"Избранное":c.equals("feed")?"Наука и технологии":w.title(c);}
     void createChat(String kind){ask("Название","",n->{tab=query="";archive=false;open(w.chat(n,kind));});}
@@ -321,7 +343,7 @@ public final class Photon extends Application {
         Label preview=dim(w.get("draft."+c).isEmpty()?Markup.preview(w,w.title(last)):"Черновик · "+w.get("draft."+c));preview.setMaxWidth(192);
         String mark=w.flag("quiet."+c)?"":!w.get("mentions."+c).isEmpty()?"@  ":!w.get("unread."+c).isEmpty()?"●  ":"";
         VBox text=col(cls(label(mark+w.title(c)),"strong"),preview);text.setSpacing(4);text.setPrefWidth(198);
-        HBox h=cls(row(badge(w.title(c),w.title(c),()->open(c)),text),"line");
+        HBox h=cls(row(avatar("avatar."+c,w.title(c),w.title(c),()->open(c)),text),"line");
         if(w.flag("dense"))h.setPadding(new Insets(3,7,3,7));
         h.setOnMouseClicked(e->{if(e.getButton()==MouseButton.PRIMARY)open(c);});if(current().equals(c))cls(h,"active");
         Menu folders=new Menu("Переместить в");folders.getItems().add(act("Без папки",()->w.set("folder."+c,"")));
@@ -438,7 +460,7 @@ public final class Photon extends Application {
         if(root.getRight()!=null){root.setRight(null);return;}
         VBox v=cls(col(),"details");v.setPrefWidth(root.getWidth()<1050||hide?panelWidth:Math.min(panelWidth,root.getWidth()-740));v.setMinWidth(230);
         v.setSpacing(12);
-        Button avatar=badge(name(c),"Переименовать",()->rename(c));avatar.setPrefSize(66,66);
+        Button avatar=avatar("avatar."+c,name(c),"Переименовать",()->rename(c));avatar.setPrefSize(66,66);
         VBox who=col(avatar,title(name(c)));who.setAlignment(Pos.CENTER);
         if(!w.get("handle."+c).isEmpty())who.getChildren().add(dim(w.get("handle."+c)));
         else if(!server.isEmpty())who.getChildren().add(dim(w.title(server)));
@@ -485,7 +507,7 @@ public final class Photon extends Application {
         if(saved||feed)head.getChildren().add(title(name(c)));
         else{
             Button user=cls(btn(name(c),()->details(c)),"identity");
-            user.setMinWidth(0);user.setTooltip(new Tooltip(name(c)));head.getChildren().addAll(badge(name(c),"Информация",()->details(c)),user);
+            user.setMinWidth(0);user.setTooltip(new Tooltip(name(c)));head.getChildren().addAll(avatar("avatar."+c,name(c),"Информация",()->details(c)),user);
         }
         head.getChildren().add(gap());
         if(!saved&&!feed&&!w.flag("blocked."+c))head.getChildren().add(icon("phone","Звонок · макет",()->{call=name(c);draw();}));
