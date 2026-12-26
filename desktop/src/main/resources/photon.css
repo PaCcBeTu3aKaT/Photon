@@ -29,3 +29,25 @@
 .reply{-fx-border-color:-signal;-fx-border-width:0 0 0 2;-fx-padding:2 8;}
 .compose{-fx-padding:5 6;-fx-background-radius:11;-fx-background-color:-surface;}
 .signal{-fx-text-fill:-signal;}
+.top { -fx-padding:5 10 5 9; -fx-spacing:4; -fx-background-color:-side; }
+.top .button, .compose .button { -fx-padding:6; -fx-background-radius:5; }
+.top .identity { -fx-font-size:1.13em; -fx-font-weight:bold; }
+.top .avatar { -fx-background-radius:30; }
+.bubble { -fx-background-radius:6; -fx-padding:8 11; }
+.compose { -fx-padding:2 4; -fx-background-radius:6; }
+.details { -fx-background-color:-side; -fx-padding:9 12; }
+.details .heading { -fx-font-size:1.14em; }
+.context-menu { -fx-background-radius:0; -fx-background-insets:0; -fx-effect:null;
+ -fx-border-color:-select; -fx-padding:4; }
+.menu-item { -fx-padding:6 9; }
+.menu-item:focused { -fx-background-color:-select; }
+.menu-item.strip, .menu-item.strip:focused { -fx-padding:0 2 3 2; -fx-background-color:transparent; -fx-border-width:0 0 1 0; -fx-border-color:-select; }
+.button.emoji { -fx-padding:4; -fx-min-width:33; -fx-min-height:33; -fx-background-radius:5; }
+.button.reaction { -fx-padding:3 7; -fx-background-color:-select; -fx-background-radius:5; -fx-font-size:0.9em; }
+.button.mineReaction { -fx-background-color:-own; -fx-border-color:-signal; -fx-border-radius:5; }
+.button.reaction:hover,.button.emoji:hover { -fx-background-color:-bar; }
+.danger, .menu-item.danger .label { -fx-text-fill:#e96969; }
+.light .danger, .light .menu-item.danger .label { -fx-text-fill:#b12222; }
+.combo-box .list-cell { -fx-text-fill:-ink; -fx-padding:4; -fx-background-color:-surface; }
+.combo-box .list-cell:hover { -fx-background-color:-select; }
+.recording-background:disabled, .recording-background .label:disabled, .recording-background .list-cell:disabled { -fx-opacity:1; }

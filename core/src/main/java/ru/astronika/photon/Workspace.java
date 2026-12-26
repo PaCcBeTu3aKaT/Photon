@@ -55,7 +55,9 @@ public final class Workspace {
         String source=get("origin."+message);
         if(source.isEmpty()||!list("history."+source).contains(message)||!list("chats").contains(destination))
             throw new IllegalArgumentException("Сообщение или чат недоступны");
-        return append(destination,"Я",title(message),false);
+        String copy=append(destination,"Я",title(message),false);
+        for(String k:new String[]{"audio.","circle."})set(k+copy,get(k+message));
+        return copy;
     }
     private String append(String chat,String author,String text,boolean consumeDraft){
         if(text.trim().isEmpty())throw new IllegalArgumentException("Пустое сообщение");
@@ -71,9 +73,82 @@ public final class Workspace {
         String t=get("time."+item);
         return t.isEmpty()?"":new SimpleDateFormat(pattern,Locale.ROOT).format(new Date(Long.parseLong(t)));
     }
+    public List<String> quick(){
+        List<String> list=list("quickEmoji");
+        return list.isEmpty()?new ArrayList<>(Arrays.asList("👍","❤️","😂","🔥","😢","👎")):list;
+    }
+    public void favorite(String key){
+        List<String> keys=quick();
+        keys.remove(key);keys.add(0,key);
+        set("quickEmoji",String.join(",",keys.subList(0,Math.min(keys.size(),6))));
+    }
+    public String customEmoji(String name){
+        String key="custom-"+id();
+        set("title."+key,name);add("custom",key);return key;
+    }
+    public List<String> reactions(String msg){
+        List<String> result=list("reactions."+msg);
+        if(flag("heart."+msg)&&!result.contains("❤️"))result.add("❤️");
+        return result;
+    }
+    public List<String> actors(String msg,String key){
+        List<String> result=list("actors."+msg+"."+key);
+        if(key.equals("❤️")&&flag("heart."+msg)&&!result.contains("Я"))result.add("Я");
+        return result;
+    }
+    public void react(String msg,String key){
+        if(get("origin."+msg).isEmpty()||(!list("custom").contains(key)&&Emoji.index(key)<0))
+            throw new IllegalArgumentException("Недоступная реакция");
+        String k="actors."+msg+"."+key;
+        if(key.equals("❤️")&&flag("heart."+msg)){
+            add(k,"Я");set("heart."+msg,"");
+        }
+        flip(k,"Я");
+        if(list(k).isEmpty())remove("reactions."+msg,key);else add("reactions."+msg,key);
+    }
+    public void pin(String msg){
+        String k="pinned."+get("origin."+msg);
+        set(k,get(k).equals(msg)?"":msg);
+    }
+    public void clearChat(String chat){
+        for(String id:list("history."+chat))delete(id);
+        set("reply."+chat,"");
+    }
+    public void removeChat(String chat){
+        clearChat(chat);
+        for(String tab:list("tabs"))remove("group."+tab,chat);
+        remove("short",chat);remove("chats",chat);
+        if(chat.equals(get("current")))set("current","");
+        for(String k:new String[]{"title","type","draft","folder","quiet","handle","bio","blocked","wall","arch"})
+            set(k+"."+chat,"");
+    }
+    public List<String> section(String c,String section){
+        List<String> out=new ArrayList<>();
+        for(String id:list("history."+c)){
+            String t=title(id).toLowerCase(Locale.ROOT);
+            boolean match=switch(section){
+                case "Ссылки" -> t.contains("https://")||t.contains("http://");
+                case "Файлы" -> t.contains("[файл ·");
+                case "Голосовые" -> !get("audio."+id).isEmpty();
+                case "Кружочки" -> flag("circle."+id);
+                default -> false;
+            };
+            if(match)out.add(id);
+        }
+        return out;
+    }
+    private java.util.function.Consumer<String> removeAudio = key -> {};
+    public void onUnusedAudio(java.util.function.Consumer<String> remove){removeAudio=remove;}
     public void delete(String i){
+        String audio=get("audio."+i);
+        String chat=get("origin."+i);
+        if(get("pinned."+chat).equals(i))set("pinned."+chat,"");
+        if(get("reply."+chat).equals(i))set("reply."+chat,"");
+        for(String key:reactions(i))data.remove(account+".actors."+i+"."+key);
+        data.remove(account+".reactions."+i);
         remove("history."+get("origin."+i),i);remove("saved",i);
-        for(String k:new String[]{"title","author","origin","reply","time","tags","heart","pin"})set(k+"."+i,"");
+        for(String k:new String[]{"title","author","origin","reply","time","tags","heart","pin","audio","circle"})set(k+"."+i,"");
+        if(!audio.isEmpty()&&!data.containsValue(audio))removeAudio.accept(audio);
     }
     public List<String> messages(String chat,String filter,String tag){
         List<String> out=new ArrayList<>();
@@ -111,7 +186,8 @@ public final class Workspace {
         send(a,"Я","Слева будет одна кнопка. Нажимаешь — раскрывается список.");
         String msg=send(a,"Александр","А если я хочу держать под рукой только один сервер?");
         send(a,"Я","Его можно закрепить отдельно. Остальные останутся в папке.");
-        String last=send(a,"Александр","Отлично. Тогда закреплю Астронику.");toggle("heart."+last);
+        String last=send(a,"Александр","Отлично. Тогда закреплю Астронику.");set("handle."+a,"@alexander");set("bio."+a,"Разрабатываю приложения для ПК.");
+        react(last,"❤️");add("reactions."+msg,"👍");add("actors."+msg+".👍","Александр");
         set("reply."+list("history."+a).get(3),msg);
         String b=chat(key.equals("m")?"Георгий":"Максим","Контакт");add("group."+friends,b);send(b,title(b),"Встречаемся после пар?");
         String c=chat("Группа колледжа","Группа");add("group."+study,c);send(c,"Катя","Завтра первая пара в 9:00");

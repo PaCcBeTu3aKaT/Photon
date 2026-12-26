@@ -1,0 +1,143 @@
+package ru.astronika.photon;
+
+import java.io.*;
+import java.util.*;
+import java.nio.file.*;
+import javafx.geometry.*;
+import javafx.scene.*;
+import javafx.scene.control.*;
+import javafx.scene.image.*;
+import javafx.scene.layout.*;
+import javafx.stage.*;
+
+final class ChatEmoji {
+    private final Photon app;
+    private final Workspace w;
+    private final Image atlas=new Image(getClass().getResourceAsStream("/emoji.png"));
+    private final Map<String, Image> custom=new HashMap<>();
+
+    ChatEmoji(Photon app){this.app=app;w=app.w;}
+
+    Node picture(String key,int size){
+        ImageView v;
+        if(Emoji.custom(key)){
+            Image image=custom.computeIfAbsent(key,k->new Image(app.media.resolve(k).toUri().toString(),48,48,true,true));
+            if(image.isError())return app.label("?");
+            v=new ImageView(image);
+        }else{
+            int i=Emoji.index(key);
+            if(i<0)return app.label(key);
+            v=new ImageView(atlas);
+            v.setViewport(new Rectangle2D(i%64*32,i/64*32,32,32));
+        }
+        v.setFitWidth(size);v.setFitHeight(size);v.setPreserveRatio(true);
+        return v;
+    }
+    Button tile(String key,Runnable action){
+        Button b=app.cls(app.btn("",action),"emoji");
+        b.setGraphic(picture(key,23));b.setAccessibleText(Emoji.label(w,key));
+        b.setTooltip(new Tooltip(Emoji.label(w,key)));
+        return b;
+    }
+    void toggle(String msg,String key){
+        w.react(msg,key);app.save();app.history.refresh();
+    }
+    CustomMenuItem strip(ContextMenu menu,String msg){
+        HBox row=app.row();row.setSpacing(1);
+        for(String key:w.quick()){
+            Button b=tile(key,()->{menu.hide();toggle(msg,key);});
+            if(w.actors(msg,key).contains("Я"))app.cls(b,"mineReaction");
+            row.getChildren().add(b);
+        }
+        Button more=app.icon("chevron_down","Все реакции",()->{menu.hide();pick(msg);});
+        row.getChildren().add(more);
+        CustomMenuItem item=new CustomMenuItem(row,false);
+        item.getStyleClass().add("strip");return item;
+    }
+    Node reactions(String msg){
+        List<String> keys=w.reactions(msg);
+        VBox rows=app.col();rows.setSpacing(3);
+        boolean expanded=app.expanded.contains(msg);
+        HBox row=null;
+        int count=expanded?keys.size():Math.min(keys.size(),6);
+        for(int i=0;i<count;i++){
+            if(i%3==0){row=app.row();row.setSpacing(4);rows.getChildren().add(row);}
+            String key=keys.get(i);
+            List<String> who=w.actors(msg,key);
+            Button b=app.cls(app.btn(""+who.size(),()->toggle(msg,key)),"reaction");
+            b.setGraphic(picture(key,18));
+            if(who.contains("Я"))app.cls(b,"mineReaction");
+            String names=String.join(", ",who);
+            b.setTooltip(new Tooltip(names));b.setAccessibleText(Emoji.label(w,key)+" · "+names);
+            b.setOnContextMenuRequested(e->{e.consume();app.info("Реакции",names);});
+            row.getChildren().add(b);
+        }
+        if(keys.size()>6)rows.getChildren().add(app.cls(app.btn(expanded?"Свернуть":"Ещё "+(keys.size()-6),()->{
+            if(expanded)app.expanded.remove(msg);else app.expanded.add(msg);
+            app.history.refresh();
+        }),"reaction"));
+        return rows;
+    }
+    void pick(String msg){
+        Dialog<Void> dialog=new Dialog<>();app.style(dialog);dialog.setTitle(msg==null?"Эмодзи":"Реакции");
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        TextField search=new TextField();search.setPromptText("Поиск по названию или эмодзи");
+        ComboBox<String> group=new ComboBox<>();group.getItems().addAll(Emoji.categories);group.setValue("Все");
+        GridPane grid=new GridPane();grid.setVgap(2);grid.setHgap(2);
+        int[] page={0};
+        Label position=app.dim("");
+        Button back=app.btn("‹",()->{}),next=app.btn("›",()->{});
+        Button add=app.btn("Добавить свой",()->importEmoji(group));
+        Runnable refresh=()->{
+            List<String> list=Emoji.find(w,group.getValue(),search.getText());
+            grid.getChildren().clear();
+            int start=page[0]*80;
+            for(int i=start;i<Math.min(start+80,list.size());i++){
+                String key=list.get(i);
+                Button b=tile(key,()->{
+                    if(msg==null){app.field.insertText(app.field.getCaretPosition(),key);dialog.close();}
+                    else toggle(msg,key);
+                });
+                if(msg!=null&&w.actors(msg,key).contains("Я"))app.cls(b,"mineReaction");
+                if(msg!=null)b.setOnAction(e->{toggle(msg,key);b.getStyleClass().remove("mineReaction");
+                    if(w.actors(msg,key).contains("Я"))app.cls(b,"mineReaction");});
+                b.setOnContextMenuRequested(e->{w.favorite(key);app.save();position.setText("В быстрых реакциях");e.consume();});
+                grid.add(b,i%10,(i-start)/10);
+            }
+            position.setText(list.isEmpty()?"Ничего не найдено":(page[0]+1)+" / "+((list.size()+79)/80));
+            back.setDisable(start==0);next.setDisable(start+80>=list.size());
+        };
+        group.setOnAction(e->{page[0]=0;refresh.run();});
+        search.textProperty().addListener((o,a,b)->{page[0]=0;refresh.run();});
+        back.setOnAction(e->{page[0]--;refresh.run();});next.setOnAction(e->{page[0]++;refresh.run();});
+        add.setOnAction(e->{importEmoji(group);search.clear();page[0]=0;refresh.run();});
+        if(msg==null){group.getItems().remove("Мои");group.getItems().remove("Все");}
+        grid.setMinSize(356,286);
+        VBox body=app.col(search,app.row(group,app.gap(),add),grid,app.row(back,position,app.gap(),next),app.dim("ПКМ по эмодзи добавляет его в быстрые реакции"));
+        add.setVisible(msg!=null);add.setManaged(msg!=null);
+        if(msg==null)group.setValue("Смайлы и эмоции");
+        refresh.run();dialog.getDialogPane().setContent(body);dialog.showAndWait();
+    }
+    private void importEmoji(ComboBox<String> group){
+        FileChooser picker=new FileChooser();
+        picker.getExtensionFilters().add(new FileChooser.ExtensionFilter("PNG, GIF","*.png","*.gif"));
+        File f=picker.showOpenDialog(app.stage);if(f==null)return;
+        try{
+            if(f.length()>512*1024)throw new IOException("Максимальный размер файла — 512 КБ");
+            try(var source=javax.imageio.ImageIO.createImageInputStream(f)){
+                var readers=javax.imageio.ImageIO.getImageReaders(source);
+                if(!readers.hasNext())throw new IOException("Не удалось прочитать изображение");
+                var reader=readers.next();
+                try{
+                    reader.setInput(source);
+                    if(reader.getWidth(0)>512||reader.getHeight(0)>512||reader.getNumImages(true)>80)
+                        throw new IOException("До 512 × 512 пикселей и 80 кадров");
+                }finally{reader.dispose();}
+            }
+            String key=w.customEmoji(f.getName());
+            try{Files.copy(f.toPath(),app.media.resolve(key));}
+            catch(IOException e){w.remove("custom",key);throw e;}
+            app.save();group.setValue("Мои");
+        }catch(IOException e){app.info("Не удалось добавить эмодзи",e.getMessage());}
+    }
+}

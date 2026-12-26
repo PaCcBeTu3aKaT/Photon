@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 env:
-  TAG: v0.1.0-mock.2
+  TAG: v0.1.0-mock.3
 jobs:
   desktop:
     strategy:
@@ -47,7 +47,7 @@ jobs:
       - name: Package native launcher and runtime
         shell: pwsh
         run: |
-          jpackage --type app-image --input desktop/build/install/desktop/lib --main-jar desktop.jar --main-class ru.astronika.photon.Launch --name Photon --app-version 2 --dest out --add-modules java.desktop,java.sql,java.xml,jdk.unsupported,java.logging,java.naming,java.management,jdk.charsets,java.scripting,jdk.unsupported.desktop --java-options '--enable-native-access=ALL-UNNAMED'
+          jpackage --type app-image --input desktop/build/install/desktop/lib --main-jar desktop.jar --main-class ru.astronika.photon.Launch --name Photon --app-version 3 --dest out --add-modules java.desktop,java.sql,java.xml,jdk.unsupported,java.logging,java.naming,java.management,jdk.charsets,java.scripting,jdk.unsupported.desktop --java-options '--enable-native-access=ALL-UNNAMED'
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $file = "Photon-$env:TAG-$env:TARGET"
           New-Item -ItemType Directory -Path dist
@@ -138,7 +138,7 @@ jobs:
           - macOS — arm64 для Apple Silicon или x64 для Intel. Приложение с локальной подписью, без нотариального заверения Apple.
           - Android 8+ — тестовый APK с временной подписью. Обновление поверх другой сборки может быть невозможно. Удаление приложения стирает его локальные данные.
           - Linux x64 — запустите Photon/bin/Photon.
-          В настольные архивы входит Java. В этой версии объединены фоновые записи SQLite и добавлена пересылка на Android.
+          В настольные архивы входит Java. Обновлены окно чата, панель информации и реакции. Голосовые сохраняются локально. Кружочки пока демонстрируют управление без камеры.
           NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release already exists. Preserving published files."
