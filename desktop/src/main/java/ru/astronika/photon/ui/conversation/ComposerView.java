@@ -6,8 +6,8 @@ import javafx.scene.layout.*;
 
 /** Keeps the text editor stable while ordinary messages are appended. */
 public final class ComposerView extends HBox {
-    public ComposerView(Node attachment,TextArea editor,Node emoji){
-        super(5,attachment,editor,emoji);
+    public ComposerView(Node emoji,TextArea editor,Node attachment){
+        super(5,emoji,editor,attachment);
         getStyleClass().add("compose");setAlignment(Pos.BOTTOM_CENTER);
         editor.setWrapText(true);editor.setMinWidth(40);editor.setMaxHeight(148);
         editor.setPrefRowCount(1);editor.setPrefColumnCount(12);
@@ -20,6 +20,7 @@ public final class ComposerView extends HBox {
         int columns=Math.max(15,(int)((editor.getWidth()-18)/7.0));
         int lines=0;
         for(String part:editor.getText().split("\n",-1))lines+=Math.max(1,(part.length()+columns-1)/columns);
-        editor.setPrefRowCount(Math.max(1,Math.min(5,lines)));
+        int count=Math.max(1,Math.min(5,lines));
+        if(editor.getPrefRowCount()!=count)editor.setPrefRowCount(count);
     }
 }

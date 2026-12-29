@@ -5,6 +5,7 @@ import ru.astronika.photon.ui.navigation.*
 import ru.astronika.photon.ui.conversation.*
 import ru.astronika.photon.ui.theme.*
 import ru.astronika.photon.ui.media.*
+import ru.astronika.photon.ui.animation.Motion
 import android.graphics.Typeface
 import android.app.AlertDialog
 import android.os.Bundle
@@ -28,6 +29,31 @@ class MainActivity : ComponentActivity() {
     private var tab = ""
     private var tag = ""
     private var archive = false
+    private var connectionState=ConnectionState.LOCAL
+    private var navigationTitle:TextView?=null
+    private var titleKey=""
+    private var renderedScreen=""
+    private var chatPopup:PopupMenu?=null
+    private var mediaHost:LinearLayout?=null
+    private var mediaTab="Эмодзи"
+    private var settingsCategory="Внешний вид"
+    private fun animateIn(view:View,category:String,dx:Int=0,dy:Int=0){
+        view.animate().cancel();view.alpha=1f;view.translationX=0f;view.translationY=0f
+        val duration=Motion.millis(model,category,170)
+        if(duration>0){
+            view.alpha=.25f;view.translationX=dp(dx).toFloat();view.translationY=dp(dy).toFloat()
+            view.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(duration.toLong()).start()
+        }
+    }
+    private fun updateConnection(state:ConnectionState){
+        connectionState=state
+        navigationTitle?.let{v->
+            val value=state.title(if(archive)"Архив" else "Фотон")
+            if(v.text.toString()!=value){v.text=value;animateIn(v,"title",12)}
+        }
+    }
+    private fun toggleArchive(){archive=!archive;tab="";search="";draw()}
+
     private var expanded = false
     private var railVisible = true
     private var call = ""
@@ -45,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 AlertDialog.Builder(this).setTitle("Ключ тестового аккаунта").setView(key)
                     .setPositiveButton("Войти"){_,_->done.accept(key.text.toString());key.text.clear()}
                     .setNegativeButton("Отмена",null).show()
-            })
+            }).apply{onStatus{updateConnection(it)}}
     }
     override fun onDestroy(){
         live.disconnect();thumbs.close();netWorker.shutdownNow();panelDialog?.dismiss();super.onDestroy()
@@ -388,6 +414,12 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun shelf(kind:String,editor:EditText?=null){
+        if(editor!=null&&mediaHost!=null){showMedia(kind,editor);return}
+        val dialog=AlertDialog.Builder(this).create()
+        dialog.setView(ScrollView(this).apply{addView(shelfContent(kind){dialog.dismiss()})})
+        dialog.setOnDismissListener{save()};dialog.show()
+    }
+    private fun shelfContent(kind:String,close:()->Unit):View{
         val shelf=MediaShelf(model,kind)
         val current=chat
         val body=box().apply{setBackgroundColor(bg)}
@@ -395,12 +427,10 @@ class MainActivity : ComponentActivity() {
         val groups=shelf.groups()
         var group=model.get("shelf.$kind").takeIf{it in groups}?:MediaShelf.ALL
         var page=model.number("shelfPage.$kind").toInt()
-        val tabs=box(true)
         val filters=box(true)
         val grid=GridLayout(this).apply{columnCount=3}
         val nav=box(true)
         val actions=box(true)
-        val dialog=AlertDialog.Builder(this).setView(ScrollView(this).apply{addView(body)}).create()
         fun refresh(){
             grid.removeAllViews();nav.removeAllViews();filters.removeAllViews()
             for(key in groups)filters.addView(text(model.value("title.$key",key),14){group=key;page=0;refresh()}.apply{
@@ -416,29 +446,27 @@ class MainActivity : ComponentActivity() {
                     if(file in model.list("favoriteFiles"))background=shape(accent,5)
                     setPadding(dp(5),dp(5),dp(5),dp(5))
                     setOnClickListener{
-                        fun send(){guarded{if(current==chat){shelf.send(current,file);dialog.dismiss();draw()}}}
+                        fun send(){guarded{if(current==chat){shelf.send(current,file);close();currentHistory?.refresh(visibleMessages(),true);save()}}}
                         if(model.flag("instant.$kind"))send() else confirm("Отправить "+model.title(file)+"?"){send()}
                     }
-                    setOnLongClickListener{dialog.dismiss();panel{pages.asset(kind,file)};true}
+                    setOnLongClickListener{close();panel{pages.asset(kind,file)};true}
                 }
-                thumbs.display(java.io.File(mediaDir,model.get("file.$file")),240,image)
+                thumbs.display(java.io.File(mediaDir,model.get("file.$file")),240,image,kind=="GIF")
                 grid.addView(image,GridLayout.LayoutParams().apply{width=0;height=dp(78);columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f)})
             }
             nav.addView(text("‹",22){if(page>0){page--;refresh()}})
             nav.fill(text(if(files.isEmpty())"Нет совпадений" else "${page+1} / ${(files.size+11)/12}",14))
             nav.addView(text("›",22){if(page*12+12<files.size){page++;refresh()}})
         }
-        if(editor!=null)tabs.addView(text("Эмодзи",15){dialog.dismiss();chooseEmoji("",editor)})
-        for(tab in listOf("Стикеры","GIF"))tabs.addView(text(tab,15){dialog.dismiss();this@MainActivity.shelf(tab,editor)}.apply{if(tab==kind)background=shape(accent,5)})
-        actions.addView(text("Импорт",14){dialog.dismiss();importType=kind;pickFile(if(kind=="GIF")"image/gif" else "image/*",68,group)})
-        if(kind=="Стикеры")actions.addView(text("Из фото",14){dialog.dismiss();pickFile("image/*",69,group)})
-        actions.addView(text("Наборы",14){dialog.dismiss();panel{pages.packs(kind)}})
-        body.addView(HorizontalScrollView(this).apply{addView(tabs)});body.addView(q)
+        actions.addView(text("Импорт",14){close();importType=kind;pickFile(if(kind=="GIF")"image/gif" else "image/*",68,group)})
+        if(kind=="Стикеры")actions.addView(text("Из фото",14){close();pickFile("image/*",69,group)})
+        actions.addView(text("Наборы",14){close();panel{pages.packs(kind)}})
+        body.addView(q)
         body.addView(HorizontalScrollView(this).apply{addView(filters)})
         body.addView(grid);body.addView(nav)
         body.addView(HorizontalScrollView(this).apply{addView(actions)})
         body.addView(text("Удерживайте для настройки",13).apply{setTextColor(dim)})
-        q.watch{page=0;refresh()};refresh();dialog.setOnDismissListener{save()};dialog.show()
+        q.watch{page=0;refresh()};refresh();return body
     }
     private val theme by lazy { MobileTheme(this) }
     private val palette get()=Palette.of(light)
@@ -563,7 +591,7 @@ class MainActivity : ComponentActivity() {
         val post=model.get("post.$chat")
         toMessage(model.d.parent(chat),if(model.d.accessible(post))post else "")
     }
-    private fun home(){server="";screen="list";draw()}
+    private fun home(){server="";archive=false;screen="list";draw()}
     private fun open(id:String){if(!model.d.visible(id))return
         returnToSearch=null;chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();firstUnread=jump;model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
     private fun account(id:String){
@@ -585,14 +613,14 @@ class MainActivity : ComponentActivity() {
         if(!model.flag("hideInbox"))links.addView(icon(R.drawable.ic_plus,"Входящие"){panel{pages.inbox("")}}.apply{glyph("bell")})
         for(id in model.list("short"))links.addView(text(model.d.path(id).take(1),16){
             when(id){
-                in model.list("servers")->{server=id;screen="list";draw()}
+                in model.list("servers")->{server=id;archive=false;screen="list";draw()}
                 in model.list("queries")->searchPage(model.get("scope.$id"),model.title(id))
                 in model.list("tags")->{toMessage("saved","");tag=id;draw()}
                 else->toMessage(id,"")
             }
         }.apply{contentDescription=model.d.path(id);gravity=Gravity.CENTER})
         fun serverLink(s:String){
-            links.addView(text(model.title(s).take(1),17){server=s;screen="list";draw()}.apply{
+            links.addView(text(model.title(s).take(1),17){server=s;archive=false;screen="list";draw()}.apply{
                 gravity=Gravity.CENTER;background=shape(if(server==s)accent else panel)
                 setOnLongClickListener{
                     val folders=model.list("serverFolders")
@@ -607,9 +635,8 @@ class MainActivity : ComponentActivity() {
                 if(model.flag("open.$f"))model.list("servers").filter{model.get("sf.$it")==f}.forEach{serverLink(it)}
             }
         }
-        if(model.flag("quick"))links.addView(icon(R.drawable.ic_bookmark,"Избранное"){server="";open("saved")})
-        links.addView(icon(R.drawable.ic_plus,"Создать"){choose("Добавить",listOf("Сервер","Папку серверов","Ярлык избранного")){n->
-            if(n==2)model.toggle("quick") else ask("Название"){if(n==0)server=model.server(it) else model.create("serverFolders",it);expanded=true}
+        links.addView(icon(R.drawable.ic_plus,"Создать"){choose("Добавить",listOf("Сервер","Папку серверов")){n->
+            ask("Название"){if(n==0)server=model.server(it) else model.create("serverFolders",it);expanded=true}
         }})
         v.scrolling(links)
         if(call!="")v.addView(icon(R.drawable.ic_phone_off,"Завершить звонок",true){call="";draw()})
@@ -629,7 +656,7 @@ class MainActivity : ComponentActivity() {
         val oldEditor=editor
         val restoreEditor=screen=="chat"&&editorChat==chat&&editorAccount==model.account()&&oldEditor?.hasFocus()==true
         val selectionStart=oldEditor?.selectionStart?:0;val selectionEnd=oldEditor?.selectionEnd?:0
-        editor=null;currentHistory=null;scrollChat=null
+        editor=null;currentHistory=null;scrollChat=null;mediaHost=null;navigationTitle=null;chatPopup?.dismiss();chatPopup=null
         val root=box(true);root.setBackgroundColor(bg)
         root.setOnApplyWindowInsetsListener{view,insets->
             @Suppress("DEPRECATION")
@@ -639,28 +666,29 @@ class MainActivity : ComponentActivity() {
         if(railVisible&&(screen=="list"||screen=="chat"&&model.flag("always")))root.addView(rail(),dp(56),-1)
         val v=box();v.setPadding(dp(6),0,dp(6),dp(6));root.addView(v,LinearLayout.LayoutParams(0,-1,1f))
         val h=box(true);h.setBackgroundColor(theme.color(palette.sidebar()))
-        h.addView(icon(if(screen=="list")R.drawable.ic_panel_left else R.drawable.ic_arrow_left,"Навигация"){
+        h.addView(icon(if(screen=="list"&&!archive)R.drawable.ic_panel_left else R.drawable.ic_arrow_left,"Навигация"){
             if(screen=="chat"&&model.d.parent(chat)!="")parentThread()
-            else{if(screen=="list")railVisible=!railVisible else screen=if(screen=="details")"chat" else "list";draw()}
+            else{if(screen=="list"&&archive){toggleArchive()}else{if(screen=="list")railVisible=!railVisible else screen=if(screen=="details")"chat" else "list";draw()}}
         })
         val title=when(screen){
             "chat"->when(chat){"saved"->"Избранное";"feed"->"Наука и технологии";else->model.title(chat)}
             "details"->"Информация"
             "settings"->"Настройки"
             "profile"->"Профиль"
-            else->if(server!="")model.title(server) else if(archive)"Архив" else "Сообщения"
+            else->if(server!="")model.title(server) else connectionState.title(if(archive)"Архив" else "Фотон")
         }
         val contact=screen=="chat"&&chat!="feed"&&chat!="saved"
         if(contact)h.addView(avatar("avatar.$chat",title){details()},dp(36),dp(36))
-        h.fill(text(title,17).apply{
+        val heading=text(title,17).apply{
             typeface=theme.bold;maxLines=1;ellipsize=TextUtils.TruncateAt.END
             if(contact)setOnClickListener{details()}
-        })
+        }
+        h.fill(heading)
+        if(screen=="list"&&server=="")navigationTitle=heading
+        if(titleKey!=title){titleKey=title;animateIn(heading,"title",12)}
         if(screen=="list")h.addView(icon(R.drawable.ic_plus,"Создать"){create()})
         if(contact&&!model.flag("blocked.$chat")&&(!model.flag("always")||resources.configuration.screenWidthDp>=400))h.addView(icon(R.drawable.ic_phone,"Макет звонка"){call=if(call=="")title else "";draw()})
-        if(screen=="chat")h.addView(icon(R.drawable.ic_search,"Поиск"){findMessages()})
-        if(screen=="chat"&&!contact)h.addView(icon(R.drawable.ic_list_filter,"Параметры"){panel{pages.chat(chat)}})
-        if(contact)h.addView(icon(R.drawable.ic_ellipsis,"Действия с чатом"){}.apply{setOnClickListener{chatMenu(it)}})
+        if(screen=="chat")h.addView(icon(R.drawable.ic_ellipsis,"Действия с чатом"){}.apply{setOnClickListener{chatMenu(it)}})
         v.addView(h)
         if(call!="")v.addView(text("Макет звонка · $call   ×",13){call="";draw()}.apply{background=shape(accent)})
         when(screen){
@@ -671,6 +699,8 @@ class MainActivity : ComponentActivity() {
         }
         val frame=host?:FrameLayout(this).also{host=it;setContentView(it)}
         frame.removeAllViews();frame.addView(root,FrameLayout.LayoutParams(-1,-1))
+        val route="$screen:$server:"+if(screen=="chat")chat else archive.toString()
+        if(renderedScreen!=route){renderedScreen=route;animateIn(v,"navigation",8)}
         if(restoreEditor)editor?.let{input->
             input.requestFocus();val length=input.text.length
             input.setSelection(selectionStart.coerceIn(0,length),selectionEnd.coerceIn(0,length))
@@ -715,6 +745,9 @@ class MainActivity : ComponentActivity() {
                     }
                     row
                 }
+                NavigationData.Kind.ARCHIVE->text("Архив · "+model.chats("",true,"").size){toggleArchive()}
+                NavigationData.Kind.SAVED->text("Избранное"){open("saved")}
+                NavigationData.Kind.FEEDS->text("Ленты"){panel{pages.feeds()}}
                 NavigationData.Kind.FOLDER,NavigationData.Kind.CATEGORY->text(
                     (if(model.flag("closed.$id"))"›  " else "⌄  ")+model.title(id),14){
                     model.toggle("closed.$id")
@@ -742,15 +775,8 @@ class MainActivity : ComponentActivity() {
         }
         fun refresh(){adapter.replace(NavigationData.chats(model,tab,archive,search))}
         v.addView(input("Поиск по чатам",search).apply{watch{search=it;refresh()}})
-        tabs(v,"tabs",tab){tab=it}
-        val links=box(true)
-        links.fill(text(if(archive)"Все переписки" else "Архив",14){archive=!archive;draw()})
-        links.fill(text("Избранное",14){open("saved")})
-        v.addView(links)
-        val actions=box(true)
-        actions.fill(text("Ленты",14){panel{pages.feeds()}})
-        actions.fill(text("Поиск сообщений",14){searchPage("",search)})
-        v.addView(actions)
+        if(!archive)tabs(v,"tabs",tab){tab=it}
+        v.addView(text("Поиск сообщений",14){searchPage("",search)})
         refresh();v.fill(list)
     }
     private val camera by lazy { CircleCapture(this,model) }
@@ -819,7 +845,12 @@ class MainActivity : ComponentActivity() {
     }
     private fun findMessages(){searchPage(chat,filter)}
     private fun chatMenu(anchor:View){
+        if(chatPopup!=null){chatPopup?.dismiss();chatPopup=null;return}
         val items=linkedMapOf<String,()->Unit>()
+        items["Поиск"]={findMessages()}
+        if(chat=="saved"||model.d.feed(chat)){
+            items[if(chat=="saved")"Метки и экспорт" else "Источники"]={if(chat=="saved") panel{pages.saved()} else panel{pages.feed(chat)}}
+        }else{
         items["Управление и обсуждения"]={panel{pages.chat(chat)}}
         items[if(model.flag("quiet.$chat"))"Включить уведомления" else "Выключить уведомления"]={model.toggle("quiet.$chat")}
         items["Выбрать сообщения"]={selecting=true}
@@ -829,8 +860,10 @@ class MainActivity : ComponentActivity() {
             items[if(model.flag("blocked.$chat"))"Разблокировать" else "Заблокировать"]={model.toggle("blocked.$chat")}
         items["Очистить историю"]={confirm("Удалить историю и сохранённые ссылки на сообщения?"){model.clearChat(chat)}}
         if(chat in model.list("chats"))items["Удалить чат"]={confirm("Удалить чат вместе с историей?"){model.removeChat(chat);screen="list"}}
-        val menu=PopupMenu(this,anchor)
-        for((title,action) in items)menu.menu.add(title).setOnMenuItemClickListener{remember();action();draw();true}
+        }
+        val menu=PopupMenu(this,anchor);chatPopup=menu
+        menu.setOnDismissListener{if(chatPopup===menu)chatPopup=null}
+        for((title,action) in items)menu.menu.add(title).setOnMenuItemClickListener{remember();if(title in listOf("Поиск","Управление и обсуждения","Метки и экспорт","Источники"))action() else {action();draw()};true}
         menu.show()
     }
     private fun reactionIcon(key:String):View{
@@ -853,6 +886,12 @@ class MainActivity : ComponentActivity() {
         else draw()
     }
     private fun chooseEmoji(id:String,insert:EditText?=null){
+        if(insert!=null){showMedia("Эмодзи",insert);return}
+        val picker=AlertDialog.Builder(this).setPositiveButton("Готово",null).create()
+        picker.setView(ScrollView(this).apply{addView(emojiContent(id,null){picker.dismiss()})})
+        picker.show()
+    }
+    private fun emojiContent(id:String,insert:EditText?,close:()->Unit):View{
         val body=box()
         val searchBox=input("Найти эмодзи")
         val grid=GridLayout(this).apply{columnCount=6}
@@ -870,7 +909,9 @@ class MainActivity : ComponentActivity() {
                 fun applyKey(chosen:String){
                     if(insert==null)react(id,chosen) else{
                         Emoji.used(model,chosen)
-                        insert.text.insert(insert.selectionStart.coerceAtLeast(0),Emoji.code(model,chosen))
+                        val start=minOf(insert.selectionStart,insert.selectionEnd).coerceAtLeast(0)
+                        val end=maxOf(insert.selectionStart,insert.selectionEnd).coerceAtLeast(start)
+                        insert.text.replace(start,end,Emoji.code(model,chosen));save()
                     }
                     refresh()
                 }
@@ -899,22 +940,29 @@ class MainActivity : ComponentActivity() {
         for(name in Emoji.categories)groups.addView(text(name,14){group=name;page=0;refresh()})
         body.addView(searchBox);body.addView(HorizontalScrollView(this).apply{addView(groups)})
         body.addView(grid);body.addView(nav);searchBox.watch{page=0;refresh()};refresh()
-        val picker=AlertDialog.Builder(this).setView(ScrollView(this).apply{addView(body)})
-            .setPositiveButton("Готово",null).setNeutralButton("Добавить свой"){_,_->
-                importMessage=id;importAccount=model.account()
-                val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{
-                    type="image/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)
-                    putExtra(android.content.Intent.EXTRA_MIME_TYPES,arrayOf("image/png","image/gif"))
-                }
-                startActivityForResult(intent,53)
-            }.create()
-        if(insert!=null){
-            val tabs=box(true)
-            tabs.addView(text("Эмодзи",15).apply{background=shape(accent,5)})
-            for(tab in listOf("Стикеры","GIF"))tabs.addView(text(tab,15){picker.dismiss();shelf(tab,insert)})
-            body.addView(HorizontalScrollView(this).apply{addView(tabs)},0)
-        }
-        picker.show()
+        body.addView(text("Добавить свой",14){
+            close();importMessage=id;importAccount=model.account()
+            val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{
+                type="image/*";addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                putExtra(android.content.Intent.EXTRA_MIME_TYPES,arrayOf("image/png","image/gif"))
+            }
+            startActivityForResult(intent,53)
+        })
+        return body
+    }
+    private fun closeMedia(){mediaHost?.apply{removeAllViews();visibility=View.GONE}}
+    private fun showMedia(kind:String,field:EditText){
+        val panel=mediaHost?:return
+        mediaTab=kind;panel.removeAllViews();panel.visibility=View.VISIBLE
+        val tabs=box(true)
+        for(name in listOf("Эмодзи","Стикеры","GIF"))tabs.addView(text(name,14){showMedia(name,field)}.apply{
+            if(name==kind)background=shape(accent,5)
+        })
+        tabs.addView(text("×",18){closeMedia()})
+        panel.addView(tabs)
+        val content=if(kind=="Эмодзи")emojiContent("",field){closeMedia()} else shelfContent(kind){closeMedia()}
+        panel.addView(ScrollView(this).apply{addView(content)},-1,dp(232))
+        animateIn(panel,"media",0,10)
     }
     private var saveFile=""
     private fun saveAttachment(id:String){
@@ -971,6 +1019,55 @@ class MainActivity : ComponentActivity() {
             model.favorite(key);if(importMessage!="")react(importMessage,key) else {save();toast("Добавлено в «Мои»")}
         }catch(e:Exception){toast("Нужен PNG или GIF до 512 КБ и 512 × 512")}
     }
+    private fun forwardPicker(ids:List<String>){
+        if(ids.isEmpty())return
+        val body=box().apply{setBackgroundColor(bg)}
+        body.addView(text("Сообщений: "+ids.size,15))
+        body.addView(text(ids.take(3).joinToString("\n"){Markup.preview(model,model.title(it)).take(100)},13))
+        val query=input("Поиск получателей");body.addView(query)
+        val groups=listOf("")+model.list("tabs");var group=""
+        val tabs=box(true);val recipients=box();val selected=linkedSetOf<String>()
+        val count=text("Выбрано: 0",13)
+        fun refresh(){
+            recipients.removeAllViews()
+            val candidates=(listOf("saved")+model.chats(group,false,query.text.toString())+
+                model.chats(group,true,query.text.toString())).distinct()
+            for(id in candidates){
+                if(!model.d.writable(id)||id=="saved"&&(group!=""||!"Избранное".contains(query.text.toString(),true)))continue
+                val check=CheckBox(this).apply{
+                    text=if(id=="saved")"Избранное" else model.title(id)
+                    setTextColor(ink);isChecked=id in selected
+                    setOnCheckedChangeListener{_,checked->if(checked)selected.add(id) else selected.remove(id);count.text="Выбрано: "+selected.size}
+                }
+                recipients.addView(check)
+            }
+        }
+        for(g in groups)tabs.addView(text(if(g=="")"Все" else model.title(g),14){group=g;refresh()})
+        body.addView(HorizontalScrollView(this).apply{addView(tabs)})
+        body.addView(ScrollView(this).apply{addView(recipients)},-1,dp(180));body.addView(count)
+        val comment=input("Комментарий (необязательно)");body.addView(comment)
+        val hide=CheckBox(this).apply{text="Скрыть имя отправителя";setTextColor(ink)};body.addView(hide)
+        query.watch{refresh()};refresh()
+        val dialog=AlertDialog.Builder(this).setTitle("Переслать").setView(ScrollView(this).apply{addView(body)})
+            .setNegativeButton("Отмена",null).setPositiveButton("Переслать",null).create()
+        dialog.setOnShowListener{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                if(selected.isEmpty()){toast("Выберите получателей");return@setOnClickListener}
+                guarded{model.forwardMany(ids,selected.toList(),comment.text.toString(),hide.isChecked);dialog.dismiss();selecting=false;chosen.clear();draw()}
+            }
+        };dialog.show()
+    }
+    private fun deletePicker(ids:List<String>){
+        if(ids.isEmpty())return
+        if(chat=="saved"&&ids.any{model.get("origin.$it")!="saved"}){toast("Для ссылок используйте «Убрать из избранного»");return}
+        val body=box().apply{setBackgroundColor(bg)}
+        body.addView(text("Удалить сообщений: "+ids.size+ "?",16))
+        val check=CheckBox(this).apply{text="Удалить у всех участников";isEnabled=ids.all{model.canDeleteEverywhere(it)};setTextColor(ink)}
+        body.addView(check)
+        body.addView(text("Локальные данные. Удаление на других устройствах пока не синхронизируется.",13).apply{setTextColor(dim)})
+        AlertDialog.Builder(this).setTitle("Удаление").setView(body).setNegativeButton("Отмена",null)
+            .setPositiveButton("Удалить"){_,_->guarded{model.deleteMessages(ids,check.isChecked);selecting=false;chosen.clear();draw()}}.show()
+    }
     private fun messageMenu(i:String,own:Boolean){
         val body=box()
         val strip=box(true)
@@ -1002,14 +1099,13 @@ class MainActivity : ComponentActivity() {
         action("Ещё","ellipsis"){panel{pages.message(i)}}
         if(model.d.writable(model.get("origin.$i")))action("Обсудить","hash"){toMessage(model.d.thread(i),"")}
         if(!model.flag("noCopy."+model.d.root(model.get("origin.$i"))))action("Переслать","forward"){
-            val ids=model.list("chats")
-            choose("Куда переслать",ids.map{model.title(it)}){guarded{model.forward(i,ids[it])}}
+            forwardPicker(listOf(i))
         }
         action("Выбрать","circle_check"){selecting=true;chosen.add(i)}
         if(own&&chat!="saved"&&model.get("audio.$i")==""&&!model.flag("circle.$i"))
             action("Изменить","pencil"){ask("Сообщение",model.title(i)){model.d.edit(i,it)}}
         if(chat!="saved"||model.get("origin.$i")=="saved")
-            action("Удалить у меня","trash"){confirm("Удалить сообщение?"){model.delete(i)}}
+            action("Удалить","trash"){deletePicker(listOf(i))}
         dialog.show()
     }
     private fun play(key:String){
@@ -1097,7 +1193,9 @@ class MainActivity : ComponentActivity() {
         }
         if(selecting){
             val actions=box(true)
-            actions.addView(text("Действия · "+chosen.size){panel{pages.selection(chosen.toList())}})
+            actions.addView(text("Выбрано · "+chosen.size,14))
+            actions.addView(text("Переслать",14){forwardPicker(chosen.toList())})
+            actions.addView(text("Удалить",14){deletePicker(chosen.toList())})
             actions.addView(text("Отмена"){selecting=false;chosen.clear();draw()})
             v.addView(actions)
         }
@@ -1142,6 +1240,7 @@ class MainActivity : ComponentActivity() {
                 else->model.get("author.$i")
             }
             if(who!=""&&(presentation.groupStart()||model.d.feed(chat)||chat=="saved"))card.addView(text(who,12).apply{setTextColor(dim);setPadding(dp(10),dp(5),dp(10),0)})
+            if(model.get("forwarded.$i")!="")card.addView(text("Переслано · "+model.get("forwarded.$i"),12).apply{setTextColor(dim)})
             if(model.get("reply.$i")!="")card.addView(text("› "+model.d.quote(i),13){
                 val ref=model.get("reply.$i")
                 if(model.d.accessible(ref)){model.set("return.$chat",i);toMessage(model.get("origin.$ref"),ref)}
@@ -1153,7 +1252,7 @@ class MainActivity : ComponentActivity() {
                         contentDescription=model.value("alt.$i",model.title(file));setOnClickListener{gallery(i,index)}
                         setOnLongClickListener{messageMenu(i,own);true}
                     }
-                    thumbs.display(java.io.File(mediaDir,model.get("file.$file")),640,picture)
+                    thumbs.display(java.io.File(mediaDir,model.get("file.$file")),640,picture,model.value("kind.$file",model.get("media.$i"))=="GIF")
                     card.addView(picture,dp(165),dp(155))
                 }else card.addView(text("▸ "+model.title(file),14){if(!model.flag("noCopy."+model.d.root(model.get("origin.$i"))))saveAttachment(file) else toast("Копирование запрещено")})
             }
@@ -1258,42 +1357,56 @@ class MainActivity : ComponentActivity() {
         val composer=box(true).apply{setPadding(dp(3),dp(3),dp(3),dp(3));background=shape(panel,6)}
         val field=input("Сообщение…",model.get("draft.$chat"))
         editor=field;editorChat=chat;editorAccount=model.account()
+        field.inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         field.maxLines=4
-        composer.addView(icon(R.drawable.ic_paperclip,"Вложения"){chooseMedia()})
+        val media=box().apply{visibility=View.GONE;background=shape(panel,6)}
+        mediaHost=media;v.addView(media)
+        composer.gravity=Gravity.BOTTOM
+        composer.addView(icon(R.drawable.ic_plus,"Эмодзи, стикеры и GIF"){if(media.visibility==View.VISIBLE)closeMedia() else{
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(field.windowToken,0)
+            showMedia(mediaTab,field)
+        }}.apply{glyph("smile")})
         composer.fill(field)
-        composer.addView(icon(R.drawable.ic_plus,"Эмодзи"){chooseEmoji("",field)}.apply{glyph("smile")})
-        fun update(){
-            if(composer.childCount>3)composer.removeViewAt(3)
-            if(field.text.isNotBlank()){
-                composer.addView(icon(R.drawable.ic_send,"Отправить"){
-                    model.set("anchor.$chat","");val i=model.send(chat,"Я",field.text.toString())
-                    if(chat=="saved")model.add("saved",i)
-                    if(threadView)parents.add(model.get("reply.$i"))
-                    val filtered=tag!=""||filter!=""
-                    tag="";filter=""
-                    if(filtered){draw()}else{
-                        field.setText("");reply.visibility=View.GONE
-                        currentHistory?.refresh(visibleMessages(),true);save()
-                    }
-                })
-            }else{
-                val b=icon(if(recorder.video)R.drawable.ic_video else R.drawable.ic_mic,
-                    (if(recorder.video)"Кружок" else "Голосовое")+" · удерживайте для записи"){
-                    model.toggle("videoMode");save();update()
-                }
-                recorder.bind(b){
-                    if(recorder.video){
-                        player?.release();player=null
-                        camera.begin(chat){draw()}
-                    }else if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
-                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),45)
-                    else{
-                        player?.release();player=null
-                        if(recorder.begin()){remember();draw()}else toast("Микрофон недоступен")
-                    }
-                }
-                composer.addView(b)
+        composer.addView(icon(R.drawable.ic_paperclip,"Вложения"){closeMedia();chooseMedia()})
+        val send=icon(R.drawable.ic_send,"Отправить"){
+            model.set("anchor.$chat","");val i=model.send(chat,"Я",field.text.toString())
+            if(chat=="saved")model.add("saved",i)
+            if(threadView)parents.add(model.get("reply.$i"))
+            val filtered=tag!=""||filter!=""
+            tag="";filter=""
+            if(filtered){draw()}else{
+                field.setText("");reply.visibility=View.GONE
+                currentHistory?.refresh(visibleMessages(),true);save()
             }
+        }
+        lateinit var record:ImageButton
+        record=icon(R.drawable.ic_mic,"Голосовое"){
+            model.toggle("videoMode");save()
+            record.glyph(if(recorder.video)"video" else "mic")
+            record.contentDescription=if(recorder.video)"Кружок" else "Голосовое"
+        }.apply{glyph(if(recorder.video)"video" else "mic")}
+        recorder.bind(record){
+            closeMedia()
+            if(recorder.video){
+                player?.release();player=null;camera.begin(chat){draw()}
+            }else if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),45)
+            else{
+                player?.release();player=null
+                if(recorder.begin()){remember();draw()}else toast("Микрофон недоступен")
+            }
+        }
+        val slot=FrameLayout(this)
+        slot.addView(record,FrameLayout.LayoutParams(-1,-1));slot.addView(send,FrameLayout.LayoutParams(-1,-1))
+        composer.addView(slot,dp(44),dp(44))
+        var previous:Boolean?=null
+        fun update(){
+            val next=field.text.isNotBlank()
+            if(previous==next)return
+            send.visibility=if(next)View.VISIBLE else View.INVISIBLE
+            record.visibility=if(next)View.INVISIBLE else View.VISIBLE
+            if(previous!=null)animateIn(if(next)send else record,"composer",0,4)
+            previous=next
         }
         field.watch{val before=model.get("draft.$chat");model.set("draft.$chat",it);if(before.isBlank()!=it.isBlank())update()}
         update()
@@ -1346,22 +1459,40 @@ class MainActivity : ComponentActivity() {
     }
     private fun settings(v:LinearLayout){
         val content=box()
-        for((k,n) in mapOf("rearCamera" to "Кружки · задняя камера","silentVideo" to "Кружки · без микрофона")){
-            content.addView(text((if(model.flag(k))"✓  " else "○  ")+n){model.toggle(k);draw()})
-        }
-        content.addView(text("Сетевой режим · тестовый сервис"){live.start()})
-        content.addView(text("Все действия Фотона"){panel{pages.home()}})
+        fun option(key:String,label:String){content.addView(text((if(model.flag(key))"✓  " else "○  ")+label){model.toggle(key);draw()})}
         if(screen=="profile"){
             content.addView(text("Оформление, видимость и QR"){panel{pages.profile()}})
             for((k,n) in mapOf("name" to "Имя","surname" to "Фамилия","nickname" to "Ник","bio" to "О себе","status" to "Статус")){
                 content.addView(text(n,13));content.addView(input(n,model.get(k)).apply{watch{model.set(k,it)}})
             }
         }else{
-            for((k,n) in mapOf("phosphor" to "Иконки Phosphor вместо Lucide","light" to "Светлая тема","dense" to "Плотный список чатов","large" to "Крупный шрифт","always" to "Панель в переписке","flat" to "Сообщения без пузырей","quick" to "Ярлык избранного")){
-                content.addView(text((if(model.flag(k))"✓  " else "○  ")+n){model.toggle(k);draw()})
+            val categories=box(true)
+            for(c in listOf("Внешний вид","Анимации","Чаты","Запись","Аккаунты","Дополнительно"))
+                categories.addView(text(c,14){settingsCategory=c;draw()}.apply{if(settingsCategory==c)background=shape(panel)})
+            v.addView(HorizontalScrollView(this).apply{addView(categories)})
+            content.addView(text(settingsCategory,20).apply{typeface=theme.bold})
+            when(settingsCategory){
+                "Внешний вид"->for((k,n) in mapOf("phosphor" to "Иконки Phosphor вместо Lucide","light" to "Светлая тема","dense" to "Плотный список чатов","large" to "Крупный шрифт","flat" to "Сообщения без пузырей"))option(k,n)
+                "Анимации"->{
+                    option("noAnimations","Отключить все анимации")
+                    content.addView(text("Скорость · "+model.value("animationSpeed","Обычные")){
+                        val modes=listOf("Быстрые","Обычные","Плавные")
+                        choose("Скорость",modes){model.set("animationSpeed",modes[it])}
+                    })
+                    for((k,n) in mapOf("navigation" to "Переходы между экранами","title" to "Смена заголовка","media" to "Медиапанель","composer" to "Кнопка отправки"))
+                        option("noAnimation.$k","Отключить · $n")
+                }
+                "Чаты"->{
+                    option("always","Панель в переписке");option("instant.Стикеры","Отправлять стикеры без подтверждения");option("instant.GIF","Отправлять GIF без подтверждения")
+                    content.addView(text("Архив · "+model.value("archivePosition","Сверху")){
+                        val values=listOf("Сверху","Снизу");choose("Архив",values){model.set("archivePosition",values[it])}
+                    })
+                }
+                "Запись"->{option("rearCamera","Кружки · задняя камера");option("silentVideo","Кружки · без микрофона")}
+                "Аккаунты"->{content.addView(text("Профиль"){screen="profile";draw()});content.addView(text("Сменить аккаунт"){accounts()})}
+                else->{content.addView(text("Сетевой режим · тестовый сервис"){live.start()});content.addView(text("Все действия Фотона"){panel{pages.home()}})}
             }
-            content.addView(text("Профиль"){screen="profile";draw()})
         }
-        content.addView(text("Сменить аккаунт"){accounts()});v.scrolling(content)
+        v.scrolling(content)
     }
 }

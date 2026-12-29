@@ -1,12 +1,12 @@
 /* Photon Design System — semantic surface colors and shared component rules. */
 .root, .context-menu {
-    -base:#1a2229; -side:#222d35; -bar:#151c22; -surface:#2b3943; -select:#344b57;
-    -ink:#e8eff2; -dim:#a9bcc6; -line:#394a55; -own:#2e4c57; -signal:#8fc5d5; -error:#ef8989;
+    -base:#181c20; -side:#20252a; -bar:#171b20; -surface:#272e33; -select:#2d4148;
+    -ink:#eef1f0; -dim:#a3afb4; -line:#374148; -own:#294b46; -signal:#8ac8bc; -error:#ef8989;
     -fx-font-family:"PT Sans"; -fx-font-size:14px; -fx-background-color:-base;
 }
 .light {
-    -base:#f7f9fa; -side:#edf1f3; -bar:#e2e8eb; -surface:#ffffff; -select:#d9e7ec;
-    -ink:#202c32; -dim:#53656f; -line:#d0dadf; -own:#d3e5eb; -signal:#276b80; -error:#b03636;
+    -base:#f4f6f5; -side:#e9eeec; -bar:#dfe7e3; -surface:#ffffff; -select:#cee2dc;
+    -ink:#24332f; -dim:#596b64; -line:#cbd5d0; -own:#d5e9e3; -signal:#23695e; -error:#b03636;
 }
 .label,.button,.check-box,.menu-item .label{-fx-text-fill:-ink}
 .caption,.label.caption{-fx-font-size:0.87em;-fx-text-fill:-dim;}
@@ -73,3 +73,12 @@
 .menu-button{-fx-background-color:-select;}
 .recording-bar{-fx-padding:6;-fx-background-color:-surface;-fx-background-radius:6;}
 .recording-time{-fx-text-fill:-error;-fx-font-size:15px;-fx-font-weight:bold;}
+
+.nav-title{-fx-font-size:1.55em;-fx-font-weight:bold;}
+.system-row{-fx-padding:10 9;}
+.media-panel{-fx-padding:8;-fx-background-color:-surface;-fx-border-color:-line;-fx-background-radius:6;-fx-border-radius:6;}
+.media-panel .button.active{-fx-background-color:-select;-fx-text-fill:-signal;}
+.forward-preview{-fx-border-width:0 0 0 2;-fx-border-color:-signal;-fx-padding:8;-fx-background-color:-select;}
+.forward-row{-fx-padding:7 8;}
+.settings-section{-fx-min-width:150;-fx-alignment:center-left;}
+.send-action{-fx-background-color:-select;-fx-background-radius:5;}

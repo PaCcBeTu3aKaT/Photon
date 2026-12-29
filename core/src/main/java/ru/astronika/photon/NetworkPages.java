@@ -5,6 +5,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.*;
 import static ru.astronika.photon.Pages.Page;
+import ru.astronika.photon.ui.navigation.ConnectionState;
 
 /** Live views are intentionally separate from the local example conversations.
  * No server content is cached in the offline mock. Results expire on navigation. */
@@ -14,12 +15,15 @@ public final class NetworkPages {
     private final Consumer<Page> render;
     private final Consumer<Consumer<String>> prompt;
     private CommunityClient client;
+    private Consumer<ConnectionState> status=state->{};
+    public void onStatus(Consumer<ConnectionState> listener){status=Objects.requireNonNull(listener);}
+
     private int generation;
     private String space="",room="",actor="",title="",roomTitle="";
     public NetworkPages(Pages.Host ui,Executor worker,Executor main,Consumer<Page> render,Consumer<Consumer<String>> prompt){
         this.ui=ui;this.worker=worker;this.main=main;this.render=render;this.prompt=prompt;
     }
-    public void disconnect(){generation++;client=null;space=room=actor=title=roomTitle="";}
+    public void disconnect(){generation++;client=null;space=room=actor=title=roomTitle="";status.accept(ConnectionState.LOCAL);}
     public void start(){
         if(client!=null){spaces();return;}
         ui.input("Адрес сервиса · HTTPS или локальный","http://127.0.0.1:8714/v1",url->
@@ -33,16 +37,18 @@ public final class NetworkPages {
     private void call(String verb,Consumer<Properties> done,String... fields){
         CommunityClient session=client;if(session==null)return;
         int ticket=++generation;
+        status.accept(verb.equals("me")?ConnectionState.CONNECTING:ConnectionState.SYNCING);
         ArrayList<String> parameters=new ArrayList<>(Arrays.asList("space",space,"room",room));
         Collections.addAll(parameters,fields);
         render.accept(new Page("Сетевой режим").note("Загрузка…").add("Отключиться",this::logout));
         worker.execute(()->{
             try{
                 Properties response=session.call(verb,parameters.toArray(new String[0]));
-                main.execute(()->{if(ticket==generation)done.accept(response);});
+                main.execute(()->{if(ticket==generation){status.accept(ConnectionState.ONLINE);done.accept(response);}});
             }catch(IOException ex){
                 main.execute(()->{
                     if(ticket!=generation)return;
+                    status.accept(ex instanceof java.net.UnknownHostException||ex instanceof java.net.NoRouteToHostException?ConnectionState.SEARCHING:ConnectionState.ERROR);
                     Page error=new Page("Запрос не выполнен").note(ex.getMessage());
                     if(verb.equals("send")||verb.equals("history"))error.add("Повторить",()->call(verb,done,fields));
                     render.accept(error.add("Мои серверы",this::spaces).add("Отключиться",this::logout));

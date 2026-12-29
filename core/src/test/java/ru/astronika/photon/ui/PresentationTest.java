@@ -23,6 +23,49 @@ final class PresentationTest {
         assertTrue(row.draft());
         assertEquals("Черновик: Тестовый черновик",row.preview());
     }
+    @Test void systemRowsAndIndependentGroups() throws Exception{
+        Workspace w=new Workspace(null);
+        var archive=new NavigationData.Entry(NavigationData.Kind.ARCHIVE,"archive");
+        var saved=new NavigationData.Entry(NavigationData.Kind.SAVED,"saved");
+        assertEquals(archive,NavigationData.chats(w,"",false,"").get(0));
+        assertEquals(saved,NavigationData.chats(w,"",false,"").get(1));
+        String c=w.chat("Example","Контакт"),folder=w.create("folders","Folder"),group=w.create("tabs","Group");
+        w.set("folder."+c,folder);w.d.membership(group,c);
+        var entry=new NavigationData.Entry(NavigationData.Kind.CHAT,c);
+        var rows=NavigationData.chats(w,group,false,"");
+        assertTrue(rows.contains(entry));assertFalse(rows.contains(archive));assertFalse(rows.contains(saved));
+        w.set("arch."+c,"1");
+        assertFalse(NavigationData.chats(w,group,false,"").contains(entry));
+        assertTrue(NavigationData.chats(w,"",true,"").contains(entry));
+        assertFalse(NavigationData.chats(w,"",true,"").contains(saved));
+        w.set("archivePosition","Снизу");assertEquals(archive,NavigationData.chats(w,"",false,"").get(NavigationData.chats(w,"",false,"").size()-1));
+    }
+    @Test void batchForwardPreservesDraftAndValidatesAllRecipients() throws Exception{
+        Workspace w=new Workspace(null);
+        String c=w.chat("Source","Контакт"),d=w.chat("Target","Контакт");
+        String a=w.send(c,"Александр","first"),b=w.send(c,"Я","second");
+        w.set("time."+a,"1000");w.set("time."+b,"2000");
+        w.set("draft."+d,"unsent");w.set("reply."+d,"previous");
+        assertThrows(IllegalArgumentException.class,()->w.forwardMany(java.util.List.of(a,b),java.util.List.of(d,"missing"),"",false));
+        assertTrue(w.list("history."+d).isEmpty());
+        var result=w.forwardMany(java.util.List.of(b,a),java.util.List.of(d,"saved"),"note",false);
+        assertEquals(6,result.size());assertEquals("first",w.title(result.get(0)));
+        assertEquals("Александр",w.get("forwarded."+result.get(0)));
+        assertEquals("note",w.title(result.get(2)));
+        assertEquals("unsent",w.get("draft."+d));assertEquals("previous",w.get("reply."+d));
+        assertTrue(w.list("saved").contains(result.get(3)));
+        var hidden=w.forwardMany(java.util.List.of(a),java.util.List.of(d),"",true);
+        assertEquals("",w.get("forwarded."+hidden.get(0)));
+        assertThrows(IllegalArgumentException.class,()->w.deleteMessages(java.util.List.of(b,a),true));
+        assertTrue(w.d.accessible(b));w.deleteMessages(java.util.List.of(b),true);assertFalse(w.d.accessible(b));
+    }
+    @Test void motionPreferences() throws Exception{
+        Workspace w=new Workspace(null);
+        assertEquals(200,ru.astronika.photon.ui.animation.Motion.millis(w,"title",200));
+        w.set("animationSpeed","Быстрые");assertEquals(130,ru.astronika.photon.ui.animation.Motion.millis(w,"title",200));
+        w.set("noAnimation.title","1");assertEquals(0,ru.astronika.photon.ui.animation.Motion.millis(w,"title",200));
+        w.set("noAnimations","1");assertEquals(0,ru.astronika.photon.ui.animation.Motion.millis(w,"composer",200));
+    }
     @Test void dayAndAuthorGrouping() throws Exception {
         Workspace w=new Workspace(null);String chat=w.get("current");
         String a=w.send(chat,"Я","a"), b=w.send(chat,"Я","b"), c=w.send(chat,"Друг","c");

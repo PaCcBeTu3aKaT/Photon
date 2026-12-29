@@ -7,7 +7,7 @@ import java.util.List;
 
 /** Shared navigation projection: neither toolkit owns folder or unread-count semantics. */
 public final class NavigationData {
-    public enum Kind { CHAT, FOLDER, CATEGORY, TEXT_ROOM, VOICE_ROOM }
+    public enum Kind { CHAT, FOLDER, ARCHIVE, SAVED, FEEDS, CATEGORY, TEXT_ROOM, VOICE_ROOM }
     public record Entry(Kind kind, String id) {}
     public record ChatRow(String title, String preview, String time, int unread, boolean mention,
                           boolean muted, boolean pinned, boolean draft) {}
@@ -17,14 +17,20 @@ public final class NavigationData {
         List<Entry> rows = new ArrayList<>();
         List<String> chats = w.chats(tab, archive, query);
         List<String> pinned = w.list("top."+tab);
+        boolean system = !archive && query.isBlank() && tab.isEmpty();
+        if(system && !"Снизу".equals(w.get("archivePosition")))rows.add(new Entry(Kind.ARCHIVE,"archive"));
+        if(system)rows.add(new Entry(Kind.SAVED,"saved"));
         for (String id : chats)
-            if (w.get("folder."+id).isEmpty() || pinned.contains(id)) rows.add(new Entry(Kind.CHAT,id));
-        for (String folder : w.list("folders")) {
+            if (archive || !query.isBlank() || w.get("folder."+id).isEmpty() || pinned.contains(id)) rows.add(new Entry(Kind.CHAT,id));
+        if(!archive && query.isBlank())for (String folder : w.list("folders")) {
+            if(!tab.isEmpty() && chats.stream().noneMatch(id->folder.equals(w.get("folder."+id))&&!pinned.contains(id)))continue;
             rows.add(new Entry(Kind.FOLDER,folder));
-            if (!w.flag("closed."+folder) || !query.isEmpty())
+            if (!w.flag("closed."+folder))
                 for (String id : chats)
                     if (folder.equals(w.get("folder."+id)) && !pinned.contains(id)) rows.add(new Entry(Kind.CHAT,id));
         }
+        if(system)rows.add(new Entry(Kind.FEEDS,"feed"));
+        if(system && "Снизу".equals(w.get("archivePosition")))rows.add(new Entry(Kind.ARCHIVE,"archive"));
         return rows;
     }
     public static List<Entry> rooms(Workspace w, String server) {

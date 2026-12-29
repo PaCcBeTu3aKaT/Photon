@@ -4,6 +4,8 @@ import javafx.application.*;
 import ru.astronika.photon.ui.navigation.*;
 import ru.astronika.photon.ui.conversation.*;
 import ru.astronika.photon.ui.theme.Theme;
+import ru.astronika.photon.ui.animation.FxMotion;
+import ru.astronika.photon.ui.animation.Motion;
 import javafx.stage.*;
 import javafx.scene.*;
 import javafx.scene.control.*;
@@ -54,6 +56,68 @@ public final class Photon extends Application {
     Button mainReply;
     private VBox railView, navView;
     private NavigationList navList;
+    private Label navTitle;
+    private Button archiveBack;
+    private ConnectionState connection=ConnectionState.LOCAL;
+    private String renderedPage="";
+    private VBox mediaHost;
+    private Button mediaToggle;
+    private String mediaType="Эмодзи";
+    private ContextMenu shownMenu;
+    void connection(ConnectionState state){connection=state;updateNavigationTitle(false);}
+    private void updateNavigationTitle(boolean back){
+        if(navTitle==null)return;
+        String next=connection.title(archive?"Архив":"Фотон");
+        if(!navTitle.getText().equals(next)){navTitle.setText(next);FxMotion.enter(navTitle,w,"title",180,back?-12:12,0);}
+        if(archiveBack!=null){archiveBack.setVisible(archive);archiveBack.setManaged(archive);}
+    }
+    private void toggleArchive(){
+        archive=!archive;tab="";query="";
+        if(navView!=null){
+            TextField search=(TextField)navView.getProperties().get("search");
+            if(search!=null)search.clear();
+            updateNavigationTitle(!archive);Object strip=navView.getProperties().get("tabs");if(strip instanceof ScrollPane sp){sp.setVisible(!archive);sp.setManaged(!archive);if(sp.getContent() instanceof HBox tabs)for(Node n:tabs.getChildren()){n.getStyleClass().remove("active");if(!archive&&tab.equals(n.getUserData()))cls(n,"active");}}refreshSidebar();
+            if(navList!=null)FxMotion.enter(navList,w,"navigation",200,archive?12:-12,0);
+        }else draw();
+        save();
+    }
+    private void systemFolder(String id){if(id.equals("archive"))toggleArchive();else if(id.equals("saved"))open("saved");else panels.show(pages::feeds);}
+    void forwardMessages(List<String> ids){
+        if(ids.isEmpty())return;
+        MessageDialogs.forward(w,ids,this::style).ifPresent(r->panels.guard(()->{
+            w.forwardMany(ids,r.recipients(),r.comment(),r.hideAuthor());selecting=false;selected.clear();draw();save();
+        }));
+    }
+    void deleteMessages(List<String> ids){
+        if(ids.isEmpty())return;
+        if(current().equals("saved")&&ids.stream().anyMatch(id->!w.get("origin."+id).equals("saved"))){info("Избранное","Для сохранённых ссылок используйте «Убрать из избранного», чтобы не удалить исходные сообщения.");return;}
+        MessageDialogs.delete(w,ids,this::style).ifPresent(all->panels.guard(()->{
+            w.deleteMessages(ids,all);selecting=false;selected.clear();draw();save();
+        }));
+    }
+    void toggleMedia(){
+        if(mediaHost==null)return;
+        if(mediaHost.isVisible()){closeMedia();return;}
+        showMedia(mediaType);
+    }
+    void closeMedia(){
+        if(mediaHost!=null){mediaHost.getChildren().clear();mediaHost.setVisible(false);mediaHost.setManaged(false);}
+        if(mediaToggle!=null)mediaToggle.getStyleClass().remove("active");
+    }
+    void showMedia(String type){
+        if(mediaHost==null||field==null)return;
+        mediaType=type;
+        HBox tabs=row();tabs.setSpacing(3);
+        for(String label:List.of("Эмодзи","Стикеры","GIF")){
+            Button b=btn(label,()->showMedia(label));if(type.equals(label))cls(b,"active");tabs.getChildren().add(b);
+        }
+        tabs.getChildren().addAll(gap(),icon("x","Закрыть",this::closeMedia));
+        Node content=type.equals("Эмодзи")?emoji.content(null,this::closeMedia):attachments.shelfContent(current(),type,this::closeMedia);
+        mediaHost.getChildren().setAll(tabs,content);boolean opening=!mediaHost.isVisible();mediaHost.setVisible(true);mediaHost.setManaged(true);
+        if(mediaToggle!=null&&!mediaToggle.getStyleClass().contains("active"))cls(mediaToggle,"active");
+        if(opening)FxMotion.enter(mediaHost,w,"media",200,0,9);
+    }
+
     private final HBox leftPane=new HBox();
     private String renderedChat="",renderedAccount="",firstUnread="";
     private ListView<String> mountedHistory;
@@ -219,7 +283,19 @@ public final class Photon extends Application {
     MenuItem act(String name,Runnable r){MenuItem m=new MenuItem(name);m.setOnAction(e->panels.guard(()->{r.run();if(root.getRight() instanceof ScrollPane||root.getRight() instanceof ConversationPane)save();else change();}));return m;}
     ContextMenu popup(Node n,MenuItem... a){ContextMenu c=new ContextMenu(a);if(w.flag("light"))c.getStyleClass().add("light");n.setOnContextMenuRequested(e->{c.show(n,e.getScreenX(),e.getScreenY());e.consume();});return c;}
     Button menu(String icon,String name,Supplier<ContextMenu> maker){
-        Button b=icon(icon,name,()->{});b.setOnAction(e->{ContextMenu c=maker.get();if(w.flag("light"))c.getStyleClass().add("light");c.show(b,Side.BOTTOM,0,0);});return b;
+        Button b=icon(icon,name,()->{});
+        final ContextMenu[] current={null};final long[] dismissed={0};
+        b.setOnAction(e->{
+            if(current[0]!=null&&current[0].isShowing()){current[0].hide();return;}
+            if(System.nanoTime()-dismissed[0]<180_000_000L){dismissed[0]=0;return;}
+            if(shownMenu!=null)shownMenu.hide();
+            ContextMenu c=maker.get();current[0]=shownMenu=c;
+            if(w.flag("light"))c.getStyleClass().add("light");
+            c.setOnAutoHide(ev->{if(b.isHover())dismissed[0]=System.nanoTime();});
+            c.setOnHidden(ev->{b.getStyleClass().remove("menu-button");if(shownMenu==c)shownMenu=null;});
+            cls(b,"menu-button");c.show(b,Side.BOTTOM,0,0);
+            FxMotion.enter(c.getScene().getRoot(),w,"menus",150,0,-5);
+        });return b;
     }
     void drag(Node n,String key,String id){
         n.setOnDragDetected(e->{Dragboard db=n.startDragAndDrop(TransferMode.MOVE);ClipboardContent c=new ClipboardContent();c.putString(key+":"+id);db.setContent(c);e.consume();});
@@ -246,13 +322,16 @@ public final class Photon extends Application {
         boolean preserve=field!=null&&renderedChat.equals(current())&&renderedAccount.equals(w.account())&&page.isEmpty();
         boolean focused=preserve&&field.isFocused();
         int anchor=preserve?field.getAnchor():0,caret=preserve?field.getCaretPosition():0;
-        root.setRight(null);mainReply=null;field=null;voice=null;history=null;mountedHistory=null;
+        boolean transition=!renderedChat.equals(current())||!renderedPage.equals(page);
+        if(shownMenu!=null)shownMenu.hide();
+        root.setRight(null);mainReply=null;field=null;voice=null;history=null;mountedHistory=null;mediaHost=null;mediaToggle=null;navTitle=null;archiveBack=null;
         for(var pane:List.copyOf(windows.values()))pane.refresh();
         root.getStyleClass().remove("light");if(w.flag("light"))cls(root,"light");
         root.setStyle("-fx-font-size:"+(w.flag("large")?16:14)+"px;");
         railView=null;navView=null;navList=null;leftPane.getChildren().clear();
         layoutPanels();root.setCenter(page.isEmpty()?conversation():settings());
-        renderedChat=current();renderedAccount=w.account();
+        if(transition)FxMotion.enter(root.getCenter(),w,"navigation",220,historyMove?-10:10,0);
+        renderedChat=current();renderedAccount=w.account();renderedPage=page;
         if(focused&&field!=null){TextArea editor=field;Platform.runLater(()->{
             if(field==editor){editor.requestFocus();int length=editor.getLength();editor.selectRange(Math.min(anchor,length),Math.min(caret,length));}
         });}
@@ -367,13 +446,20 @@ public final class Photon extends Application {
             return v;
         }
         Button add=menu("plus","Создать",()->new ContextMenu(act("Подборки, ленты и архив",()->panels.show(pages::home)),act("Контакт",()->createChat("Контакт")),act("Группа",()->createChat("Группа")),act("Канал",()->createChat("Канал")),act("Папка",()->ask("Название папки","",n->w.create("folders",n))),act("Вкладка",()->ask("Вкладка","",n->w.create("tabs",n)))));
-        v.getChildren().add(row(title(archive?"Архив":"Сообщения"),gap(),icon("search","Быстрый переход · Ctrl+K",this::palette),add));
+        navTitle=cls(title(connection.title(archive?"Архив":"Фотон")),"nav-title");navTitle.setMinWidth(0);
+        archiveBack=icon("arrow_left","Назад к чатам",this::toggleArchive);archiveBack.setVisible(archive);archiveBack.setManaged(archive);
+        v.getChildren().add(row(archiveBack,navTitle,gap(),icon("search","Быстрый переход · Ctrl+K",this::palette),add));
         TextField search=new TextField(query);search.setPromptText("Поиск по чатам и сообщениям");
-        FlowPane tabs=new FlowPane(3,3);
+        HBox tabs=new HBox(3);
         List<String> groups=w.list("tabs");groups.add(0,"");
         for(String g:groups){
             int count=g.isEmpty()||w.flag("noCount."+g)?0:(int)w.chats(g,false,"").stream().filter(c->!w.get("unread."+c).isEmpty()&&!w.flag("quiet."+c)).count();
-            Button b=btn(g.isEmpty()?"Все":(w.get("icon."+g)+" "+w.title(g)+(count==0?"":" "+count)).trim(),()->{tab=g;draw();});if(tab.equals(g))cls(b,"active");
+            Button b=btn(g.isEmpty()?"Все":(w.get("icon."+g)+" "+w.title(g)+(count==0?"":" "+count)).trim(),()->{
+                tab=g;archive=false;updateNavigationTitle(true);
+                for(Node node:tabs.getChildren())node.getStyleClass().remove("active");
+                for(Node node:tabs.getChildren())if(g.equals(node.getUserData())){cls(node,"active");FxMotion.enter(node,w,"navigation",180,0,3);}
+                refreshSidebar();save();
+            });b.setUserData(g);if(tab.equals(g)&&!archive)cls(b,"active");
             if(!g.isEmpty()){if(w.get("color."+g).matches("#[A-Fa-f0-9]{6}"))b.setStyle("-fx-text-fill:"+w.get("color."+g));
                 drag(b,"tabs",g);popup(b,act("Правила и порядок",()->panels.show(()->pages.tab(g))),act("Переименовать",()->rename(g)),act("Удалить вкладку",()->{w.remove("tabs",g);tab="";}));}
             tabs.getChildren().add(b);
@@ -382,18 +468,21 @@ public final class Photon extends Application {
         NavigationList list=navList;
         Runnable refresh=()->list.replace(NavigationData.chats(w,tab,archive,query));
         search.textProperty().addListener((o,a,b)->{query=b;refresh.run();});refresh.run();
-        Button arch=item("archive",archive?"Вернуться к чатам":"Архив",()->{archive=!archive;draw();});
-        v.getChildren().addAll(search,tabs);
-        if(archive||w.value("archivePosition","Сверху").equals("Сверху"))v.getChildren().add(arch);
-        v.getChildren().addAll(item("bookmark","Избранное",()->open("saved")),item("layers","Ленты сообществ",()->panels.show(pages::feeds)),list);
-        if(!archive&&w.get("archivePosition").equals("Снизу"))v.getChildren().add(arch);
+        ScrollPane tabStrip=new ScrollPane(tabs);tabStrip.setFitToHeight(true);tabStrip.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);tabStrip.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);tabStrip.setPannable(true);tabStrip.setPrefHeight(38);
+        v.getProperties().put("search",search);v.getProperties().put("tabs",tabStrip);tabStrip.setVisible(!archive);tabStrip.setManaged(!archive);
+        v.getChildren().addAll(search,tabStrip,list);
         return v;
     }
     Node navigationRow(NavigationData.Entry entry){
         String id=entry.id();
         if(entry.kind()==NavigationData.Kind.CHAT)return chatRow(id);
+        if(entry.kind()==NavigationData.Kind.ARCHIVE||entry.kind()==NavigationData.Kind.SAVED||entry.kind()==NavigationData.Kind.FEEDS){
+            String key=entry.kind()==NavigationData.Kind.ARCHIVE?"archive":entry.kind()==NavigationData.Kind.SAVED?"bookmark":"layers";
+            String text=entry.kind()==NavigationData.Kind.ARCHIVE?"Архив   "+w.chats("",true,"").size():entry.kind()==NavigationData.Kind.SAVED?"Избранное":"Ленты сообществ";
+            Button b=cls(item(key,text,()->systemFolder(id)),"system-row");if(id.equals(current()))cls(b,"active");return b;
+        }
         if(entry.kind()==NavigationData.Kind.FOLDER){
-            Button b=item(w.flag("closed."+id)?"folder":"folder_open",w.title(id),()->{w.toggle("closed."+id);refreshSidebar();save();});
+            Button b=item(w.flag("closed."+id)?"folder":"folder_open",w.title(id),()->{w.toggle("closed."+id);refreshSidebar();if(navList!=null)FxMotion.enter(navList,w,"folders",180,0,4);save();});
             cls(b,"folder-row");drag(b,"folders",id);
             popup(b,act("Переименовать",()->rename(id)),act("Расформировать",()->{
                 for(String c:w.list("chats"))if(id.equals(w.get("folder."+c)))w.set("folder."+c,"");
@@ -448,15 +537,15 @@ public final class Photon extends Application {
             tags.getItems().add(act("Новая метка",()->ask("Метка","",n->w.add("tags."+i,w.create("tags",n)))));
             items.add(tags);
         }else if(!w.d.feed(c))items.add(action("pin",w.pins(c).contains(i)?"Открепить":"Закрепить",()->w.pin(i)));
-        Menu forward=new Menu("Переслать",symbol("forward",16));for(String d:w.list("chats"))forward.getItems().add(act(w.title(d),()->w.forward(i,d)));
-        if(!w.flag("noCopy."+w.d.root(w.get("origin."+i))))items.add(forward);
+        if(!w.flag("noCopy."+w.d.root(w.get("origin."+i)))){MenuItem forward=new MenuItem("Переслать",symbol("forward",16));forward.setOnAction(e->forwardMessages(List.of(i)));items.add(forward);}
         if(w.d.writable(w.get("origin."+i)))items.add(action("hash","Обсудить",()->discuss(i)));
         items.add(action("ellipsis","Ещё",()->panels.show(()->pages.message(i))));
         items.add(action("circle_check","Выбрать",()->{selecting=true;selected.add(i);}));
         if(own&&!c.equals("saved")&&w.get("audio."+i).isEmpty()&&!w.flag("circle."+i))
             items.add(action("pencil","Редактировать",()->ask("Сообщение",w.title(i),x->w.d.edit(i,x))));
         if(!c.equals("saved")||w.get("origin."+i).equals("saved"))
-            items.add(clsMenu(action("trash","Удалить у меня",()->{if(confirm("Удалить сообщение?","Удалить"))w.delete(i);})));
+            {MenuItem remove=new MenuItem("Удалить",symbol("trash",16));remove.setOnAction(e->deleteMessages(List.of(i)));items.add(clsMenu(remove));}
+        if(w.flag("light"))menu.getStyleClass().add("light");
         return menu;
     }
     MenuItem clsMenu(MenuItem m){m.getStyleClass().add("danger");return m;}
@@ -469,6 +558,7 @@ public final class Photon extends Application {
         if(!flat){cls(box,"bubble");if(own)cls(box,"mine");if(!group)cls(box,"grouped");}
         else cls(box,"flat-message");
         if(w.d.feed(c)||c.equals("saved"))box.getChildren().add(cls(btn(w.d.path(w.get("origin."+i)),()->go(w.get("origin."+i),i)),"strong"));
+        if(!w.get("forwarded."+i).isEmpty())box.getChildren().add(cls(dim("Переслано от "+w.get("forwarded."+i)),"signal"));
         if(!w.get("heading."+i).isEmpty())box.getChildren().add(title(w.get("heading."+i)));
         if(group&&(flat||(!own&&!w.get("type."+c).equals("Контакт"))))box.getChildren().add(cls(label(w.get("author."+i)),"signal"));
         String ref=w.get("reply."+i);
@@ -477,7 +567,7 @@ public final class Photon extends Application {
         int n=0;
         for(String id:w.list("files."+i)){
             int index=n++;Button file=btn(w.title(id),()->attachments.gallery(i,index));
-            if(Set.of("Фото","GIF").contains(Attachments.kind(w.title(id))))file.setGraphic(attachments.thumb(id,144));
+            if(Set.of("Фото","GIF","Стикеры").contains(w.value("kind."+id,Attachments.kind(w.title(id)))))file.setGraphic(attachments.thumb(id,144));
             file.setAccessibleText(w.title(id)+" "+w.get("alt."+i));file.setMaxWidth(310);box.getChildren().add(file);
         }
         Region t=emoji.text(w.title(i));t.setMaxWidth(flat?650:440);t.setMinWidth(0);
@@ -518,12 +608,14 @@ public final class Photon extends Application {
     }
     ContextMenu chatMenu(String c){
         ContextMenu menu=new ContextMenu(
+            new MenuItem("Поиск в переписке",symbol("search",16)),
             action("panel_left","Открыть в отдельном окне",()->detach(c)),
             action("settings","Управление и обсуждения",()->panels.show(()->pages.chat(c))),
             action("bell",w.flag("quiet."+c)?"Включить уведомления":"Отключить уведомления",()->w.toggle("quiet."+c)),
             action("circle_check","Выбрать сообщения",()->selecting=true),
             action("layers","Сменить фон чата",()->w.toggle("wall."+c)),
             action("copy","Копировать имя и адрес",()->copy(name(c)+" "+w.get("handle."+c))));
+        menu.getItems().get(0).setOnAction(e->find());
         if(w.get("type."+c).equals("Контакт"))
             menu.getItems().add(act(w.flag("blocked."+c)?"Разблокировать":"Заблокировать",()->w.toggle("blocked."+c)));
         menu.getItems().addAll(new SeparatorMenuItem(),clsMenu(action("trash","Очистить историю",()->{
@@ -561,7 +653,7 @@ public final class Photon extends Application {
         Region grip=new Region();grip.setPrefWidth(5);grip.setCursor(Cursor.H_RESIZE);
         grip.setOnMouseDragged(e->{panelWidth=Math.max(230,Math.min(root.getWidth()-root.getLeft().getBoundsInParent().getWidth()-380,root.getWidth()-e.getSceneX()));v.setPrefWidth(panelWidth);});
         grip.setOnMouseReleased(e->{w.set("panelWidth",""+(int)panelWidth);save();});HBox panel=row(grip,v);panel.setSpacing(0);
-        root.setRight(panel);layoutPanels();
+        root.setRight(panel);layoutPanels();FxMotion.enter(panel,w,"panels",240,16,0);
         root.rightProperty().addListener(new javafx.beans.value.ChangeListener<Node>(){
             public void changed(javafx.beans.value.ObservableValue<? extends Node> o,Node from,Node to){
                 root.rightProperty().removeListener(this);layoutPanels();
@@ -578,7 +670,6 @@ public final class Photon extends Application {
         String c=current();
         if(c.isEmpty()){VBox empty=col(title("Выберите переписку"),dim("Откройте чат или создайте новый в списке сообщений."));empty.setAlignment(Pos.CENTER);return empty;}
         boolean saved=c.equals("saved"),feed=w.d.feed(c);
-        Button find=icon("search","Поиск по тексту, автору или дате",this::find);
         HBox head=cls(row(icon("panel_left","Список переписок",()->{forced=!forced;hide=!forced;layoutPanels();})),"top");
         Button back=icon("arrow_left","Назад · Alt+←",()->navigate(true));back.setDisable(prev.isEmpty());
         Button forward=icon("arrow_left","Вперёд · Alt+→",()->navigate(false));forward.setRotate(180);forward.setDisable(next.isEmpty());
@@ -590,9 +681,11 @@ public final class Photon extends Application {
         }
         head.getChildren().add(gap());
         if(!saved&&!feed&&!w.flag("blocked."+c))head.getChildren().add(icon("phone","Звонок · макет",()->{call=name(c);draw();}));
-        head.getChildren().add(find);
-        if(feed)head.getChildren().add(icon("list_filter","Источники",()->panels.show(()->pages.feed(c))));
-        else if(saved)head.getChildren().add(icon("list_filter","Метки и экспорт",()->panels.show(pages::saved)));else head.getChildren().add(menu("ellipsis","Действия с чатом",()->chatMenu(c)));
+        if(feed||saved)head.getChildren().add(menu("ellipsis","Действия",()->{
+            MenuItem search=new MenuItem("Поиск",symbol("search",16));search.setOnAction(e->find());
+            MenuItem options=new MenuItem(feed?"Источники":"Метки и экспорт");options.setOnAction(e->panels.show(feed?()->pages.feed(c):pages::saved));
+            return new ContextMenu(search,options);
+        }));else head.getChildren().add(menu("ellipsis","Действия с чатом",()->chatMenu(c)));
         VBox area=col(head);area.setMinWidth(0);
         if(w.flag("wall."+c))area.setStyle("-fx-background-color:linear-gradient(to bottom,-base,-own);");
         if(!w.d.parent(c).isEmpty())area.getChildren().add(btn("‹   "+w.d.path(w.d.parent(c)),()->go(w.d.parent(c),w.get("origin."+w.get("post."+c)).isEmpty()?"":w.get("post."+c))));
@@ -605,7 +698,7 @@ public final class Photon extends Application {
                 btn("‹",()->{w.set("pinIndex."+c,""+Math.floorMod(idx-1,pins.size()));change();}),dim((idx+1)+" / "+pins.size()),
                 btn("›",()->{w.set("pinIndex."+c,""+(idx+1));change();}),icon("x","Скрыть",()->{w.toggle("noPins."+c);change();})));
         }
-        if(selecting)area.getChildren().add(row(btn("Действия с выбранными",()->panels.show(()->pages.selection(new ArrayList<>(selected)))),btn("Отмена",()->{selecting=false;selected.clear();draw();})));
+        if(selecting)area.getChildren().add(row(icon("x","Отмена",()->{selecting=false;selected.clear();draw();}),gap(),icon("forward","Переслать выбранные",()->forwardMessages(new ArrayList<>(selected))),icon("trash","Удалить выбранные",()->deleteMessages(new ArrayList<>(selected))),btn("Ещё",()->panels.show(()->pages.selection(new ArrayList<>(selected))))));
         if(!call.isEmpty())area.getChildren().add(row(gap(),dim("Макет звонка · "+call),icon("phone_off","Завершить",()->{call="";draw();})));
         if(!filter.isEmpty())area.getChildren().add(btn("   Поиск · "+filter+"   ×",()->{filter="";draw();}));
         if(saved){
@@ -662,7 +755,7 @@ public final class Photon extends Application {
             
             field.setPromptText(saved?"Добавить заметку":"Написать сообщение…");HBox.setHgrow(field,Priority.ALWAYS);
             field.textProperty().addListener((o,a,b)->{w.set("draft."+c,b);syncDraft(c);delay.playFromStart();});
-            Runnable submit=()->{if(field.getText().isBlank())return;w.set("anchor."+c,"");String i=w.send(c,"Я",field.getText());w.set("silent."+i,w.get("silent."+c));if(saved)w.add("saved",i);boolean wasFiltered=!filter.isEmpty()||!tag.isEmpty();filter=tag="";if(wasFiltered){change();}else{field.clear();refreshConversation(true);}if(field!=null)field.requestFocus();};
+            Runnable submit=()->{if(field.getText().isBlank())return;w.set("anchor."+c,"");String i=w.send(c,"Я",field.getText());w.set("silent."+i,w.get("silent."+c));if(saved)w.add("saved",i);boolean wasFiltered=!filter.isEmpty()||!tag.isEmpty();filter=tag="";if(wasFiltered){change();}else{field.clear();refreshConversation(true);if(history!=null){ListView<String> visibleHistory=history;Platform.runLater(()->visibleHistory.lookupAll(".list-cell").stream().filter(n->n instanceof ListCell<?> cell&&i.equals(cell.getItem())).findFirst().ifPresent(n->FxMotion.enter(n,w,"messages",200,0,9)));}}if(field!=null)field.requestFocus();};
             field.addEventHandler(javafx.event.ActionEvent.ACTION,e->submit.run());
             field.addEventFilter(KeyEvent.KEY_PRESSED,e->{
                 if(e.getCode()==KeyCode.ENTER&&!e.isShiftDown()&&w.flag("ctrlEnter")==e.isControlDown()){e.consume();submit.run();}
@@ -677,8 +770,10 @@ public final class Photon extends Application {
                 files.setOnAction(e->attachments.choose(c,""));other.setOnAction(e->panels.show(()->pages.attachments(c)));
                 return new ContextMenu(files,other);
             });
-            Button smiles=icon("smile","Эмодзи, стикеры и GIF",()->emoji.pick(null));
-            HBox compose=new ComposerView(attachment,field,smiles);
+            Button smiles=icon("smile","Эмодзи, стикеры и GIF",this::toggleMedia);mediaToggle=smiles;
+            mediaHost=cls(col(),"media-panel");mediaHost.setManaged(false);mediaHost.setVisible(false);
+            VBox.setMargin(mediaHost,new Insets(0,12,0,12));area.getChildren().add(mediaHost);
+            HBox compose=new ComposerView(smiles,field,attachment);
             voice=new Voice(this,c,compose);
             Voice control=voice;
             field.textProperty().addListener((o,a,b)->{if(a.isBlank()!=b.isBlank())control.update();});
@@ -690,10 +785,19 @@ public final class Photon extends Application {
     CheckBox option(String name,String key){
         CheckBox cb=new CheckBox(name);cb.setSelected(w.flag(key));cb.setOnAction(e->{w.toggle(key);change();});cb.setPadding(new Insets(7));return cb;
     }
+    private String settingsCategory="Внешний вид";
     Node settings(){
         VBox v=col(row(icon("arrow_left","Назад",()->{page="";draw();}),title(page)));v.setPadding(new Insets(22));v.setSpacing(14);
-        v.getChildren().add(item("menu","Все действия Фотона",()->panels.show(pages::home)));
-        v.getChildren().add(item("server","Сетевой режим · тестовый сервис",panels.live::start));
+        VBox sidebar=null;
+        if(page.equals("Настройки")){
+            sidebar=col(title("Настройки"));
+            for(String category:List.of("Внешний вид","Анимации","Чаты","Запись","Аккаунты","Дополнительно")){
+                Button b=item("settings",category,()->{settingsCategory=category;draw();});
+                if(settingsCategory.equals(category))cls(b,"active");sidebar.getChildren().add(b);
+            }
+            sidebar.setPrefWidth(190);sidebar.setMinWidth(165);sidebar.setPadding(new Insets(16));
+            v.getChildren().setAll(row(icon("arrow_left","Назад",()->{page="";draw();}),title(settingsCategory)));
+        }
         if(page.equals("Профиль")){
             v.getChildren().add(item("user_round","Оформление, видимость и QR",()->panels.show(pages::profile)));
             for(String[] pair:new String[][]{{"name","Имя"},{"surname","Фамилия"},{"nickname","Ник"},{"status","Статус"},{"bio","О себе"}}){
@@ -707,28 +811,47 @@ public final class Photon extends Application {
             for(String r:w.list("roles."+server))v.getChildren().add(option(w.title(r)+" · разрешить публикации","publish."+r));
             v.getChildren().add(item("plus","Добавить роль",()->ask("Роль","",n->w.create("roles."+server,n))));
         }else{
-            v.getChildren().add(option("Системные эмодзи","systemEmoji"));v.getChildren().add(title("Запись"));
-            ComboBox<String> source=new ComboBox<>();source.getItems().add("Системный микрофон");
-            for(var mixer:javax.sound.sampled.AudioSystem.getMixerInfo())if(javax.sound.sampled.AudioSystem.getMixer(mixer).getTargetLineInfo().length>0)source.getItems().add(mixer.getName());
-            source.setValue(w.value("voiceDevice","Системный микрофон"));source.setOnAction(e->{w.set("voiceDevice",source.getValue());save();});
-            v.getChildren().addAll(source,dim("Для кружков нужен FFmpeg в PATH"),option("Видео без звука","silentVideo"));
-            for(String key:new String[]{"cameraDevice","movieMic"}){
-                TextField device=new TextField(w.get(key));device.setPromptText(key.equals("cameraDevice")?"Камера · имя DirectShow, индекс macOS или /dev/video0":"Микрофон для видео · имя или индекс");
-                device.textProperty().addListener((o,old,value)->{w.set(key,value);delay.playFromStart();});v.getChildren().add(device);
+            switch(settingsCategory){
+                case "Внешний вид" -> v.getChildren().addAll(option("Иконки Phosphor вместо Lucide","phosphor"),option("Светлая тема","light"),option("Крупный шрифт","large"),option("Плотный список чатов","dense"),option("Сообщения без пузырей","flat"),option("Системные эмодзи","systemEmoji"));
+                case "Анимации" -> {
+                    v.getChildren().add(option("Отключить все анимации","noAnimations"));
+                    ComboBox<String> speed=new ComboBox<>();speed.getItems().addAll("Быстрые","Обычные","Плавные");speed.setValue(w.value("animationSpeed","Обычные"));speed.setOnAction(e->{w.set("animationSpeed",speed.getValue());save();FxMotion.enter(speed,w,"navigation",180,0,4);});
+                    v.getChildren().addAll(row(label("Скорость"),speed),title("Отдельные эффекты"));
+                    for(String[] pair:new String[][]{{"navigation","Переходы между экранами"},{"title","Смена заголовка"},{"folders","Папки"},{"menus","Меню"},{"media","Медиапанель"},{"composer","Кнопка отправки"},{"messages","Новые сообщения"},{"panels","Боковые панели"}})
+                        v.getChildren().add(option("Отключить · "+pair[1],"noAnimation."+pair[0]));
+                }
+                case "Чаты" -> {
+                    for(String key:new String[]{"railMode","navMode"}){
+                        ComboBox<String> mode=new ComboBox<>();mode.getItems().addAll("Всегда","Компактно","Авто");mode.setValue(w.value(key,"Всегда"));mode.setOnAction(e->{w.set(key,mode.getValue());change();});
+                        v.getChildren().add(row(label(key.equals("railMode")?"Панель разделов":"Список чатов"),mode));
+                    }
+                    ComboBox<String> position=new ComboBox<>();position.getItems().addAll("Сверху","Снизу");position.setValue(w.value("archivePosition","Сверху"));position.setOnAction(e->{w.set("archivePosition",position.getValue());change();});
+                    v.getChildren().addAll(row(label("Архив"),position),option("Отправлять стикеры без подтверждения","instant.Стикеры"),option("Отправлять GIF без подтверждения","instant.GIF"),item("layers","Папки и вкладки",()->panels.show(pages::home)));
+                }
+                case "Запись" -> {
+                    ComboBox<String> source=new ComboBox<>();source.getItems().add("Системный микрофон");
+                    for(var mixer:javax.sound.sampled.AudioSystem.getMixerInfo())if(javax.sound.sampled.AudioSystem.getMixer(mixer).getTargetLineInfo().length>0)source.getItems().add(mixer.getName());
+                    source.setValue(w.value("voiceDevice","Системный микрофон"));source.setOnAction(e->{w.set("voiceDevice",source.getValue());save();});
+                    v.getChildren().addAll(source,dim("Для кружков нужен FFmpeg в PATH"),option("Видео без звука","silentVideo"));
+                    for(String key:new String[]{"cameraDevice","movieMic"}){
+                        TextField device=new TextField(w.get(key));device.setPromptText(key.equals("cameraDevice")?"Камера · имя DirectShow, индекс macOS или /dev/video0":"Микрофон для видео · имя или индекс");
+                        device.textProperty().addListener((o,old,value)->{w.set(key,value);delay.playFromStart();});v.getChildren().add(device);
+                    }
+                }
+                case "Аккаунты" -> {
+                    v.getChildren().add(item("user_round","Профиль · "+w.get("name"),()->{page="Профиль";draw();}));
+                    for(String a:w.accounts())v.getChildren().add(item("users",w.accountName(a),()->{w.switchTo(a);resetAccount();}));
+                    v.getChildren().add(item("plus","Новый локальный аккаунт",()->ask("Имя","",n->{w.newAccount(n);resetAccount();})));
+                }
+                default -> v.getChildren().addAll(item("menu","Все действия Фотона",()->panels.show(pages::home)),item("server","Сетевой режим · тестовый сервис",panels.live::start),dim("Фотон · Локальные данные этого устройства"));
             }
-            for(String key:new String[]{"railMode","navMode"}){
-                ComboBox<String> mode=new ComboBox<>();mode.getItems().addAll("Всегда","Компактно","Авто");mode.setValue(w.value(key,"Всегда"));mode.setOnAction(e->{w.set(key,mode.getValue());change();});
-                v.getChildren().add(row(label(key.equals("railMode")?"Панель разделов":"Список чатов"),mode));
-            }
-            v.getChildren().addAll(title("Оформление"),option("Иконки Phosphor вместо Lucide","phosphor"),option("Светлая тема","light"),option("Крупный шрифт","large"),option("Плотный список чатов","dense"),option("Сообщения без пузырей","flat"),title("Аккаунты"),item("user_round","Профиль · "+w.get("name"),()->{page="Профиль";draw();}));
-            for(String a:w.accounts())v.getChildren().add(item("users",w.accountName(a),()->{w.switchTo(a);resetAccount();}));
-            v.getChildren().add(item("plus","Новый локальный аккаунт",()->ask("Имя","",n->{w.newAccount(n);resetAccount();})));
-            v.getChildren().add(dim("Фотон · Локальные данные этого устройства"));
         }
+        if(sidebar!=null){HBox area=new HBox(sidebar,scroll(v));HBox.setHgrow(area.getChildren().get(1),Priority.ALWAYS);return area;}
         return scroll(v);
     }
     void test(){
         try{
+            w.set("noAnimations","1");
             int n=0;
             for(String screen:new String[]{"chat","profile","server","saved","settings","light","record","discussion","studio"}){
                 if(screen.equals("discussion")){
@@ -759,6 +882,13 @@ public final class Photon extends Application {
                 root.applyCss();root.layout();
                 ImageIO.write(SwingFXUtils.fromFXImage(root.snapshot(null,null),null),"png",new File("build/"+screen+".png"));
                 if(screen.equals("chat")){
+                    if(navTitle==null||!navTitle.getText().equals("Фотон"))throw new AssertionError("Navigation title");
+                    toggleArchive();if(!navTitle.getText().equals("Архив"))throw new AssertionError("Archive title");toggleArchive();
+                    var slot=voice.control();var stable=List.copyOf(slot.getChildren());
+                    field.setText("а");field.appendText("б");field.clear();
+                    if(!stable.equals(slot.getChildren()))throw new AssertionError("Composer action replaced");
+                    for(String type:List.of("Эмодзи","Стикеры","GIF")){showMedia(type);if(!mediaHost.isVisible())throw new AssertionError("Media selector");}
+                    toggleMedia();if(mediaHost.isVisible())throw new AssertionError("Media toggle");
                     String msg=w.last(current());
                     ContextMenu menu=actions(current(),msg,false);
                     menu.show(history,Side.TOP,0,0);

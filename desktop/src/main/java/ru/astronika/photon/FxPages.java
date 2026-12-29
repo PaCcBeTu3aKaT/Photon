@@ -35,6 +35,7 @@ final class FxPages implements Pages.Host {
             dialog.setResultConverter(b->b==ButtonType.OK?key.getText():null);
             dialog.showAndWait().ifPresent(done);key.clear();
         });
+        live.onStatus(a::connection);
         scroll=a.scroll(new VBox());scroll.setPrefWidth(334);scroll.setMinWidth(264);
         scroll.getStyleClass().add("inspector");
     }

@@ -5,7 +5,7 @@ public record Palette(String base,String sidebar,String rail,String surface,Stri
                       String text,String muted,String line,String outgoing,String accent,String danger) {
     public static Palette of(boolean light){
         return light
-            ? new Palette("#F7F9FA","#EDF1F3","#E2E8EB","#FFFFFF","#D9E7EC","#202C32","#53656F","#D0DADF","#D3E5EB","#276B80","#B03636")
-            : new Palette("#1A2229","#222D35","#151C22","#2B3943","#344B57","#E8EFF2","#A9BCC6","#394A55","#2E4C57","#8FC5D5","#EF8989");
+            ? new Palette("#F4F6F5","#E9EEEC","#DFE7E3","#FFFFFF","#CEE2DC","#24332F","#596B64","#CBD5D0","#D5E9E3","#23695E","#B03636")
+            : new Palette("#181C20","#20252A","#171B20","#272E33","#2D4148","#EEF1F0","#A3AFB4","#374148","#294B46","#8AC8BC","#EF8989");
     }
 }

@@ -25,7 +25,8 @@ final class Voice {
     private Camera camera;
     private boolean ready,finishing,live;
     private final Button preview=new Button("Просмотр"),pause=new Button("Пауза");
-    private Button send;
+    private Button send,recordControl,sendControl;
+    private Boolean sending;
     private TargetDataLine line;
     private Path file;
     private Thread writer;
@@ -51,25 +52,36 @@ final class Voice {
     StackPane control(){return slot;}
     void update(){
         if(locked)return;
-        if(!app.field.getText().isBlank()){
-            pressed=false;hold.stop();
-            slot.getChildren().setAll(app.icon("send","Отправить",()->app.field.fireEvent(new javafx.event.ActionEvent())));return;
+        if(recordControl==null){
+            slot.setMinSize(40,40);slot.setPrefSize(40,40);slot.setMaxSize(40,40);
+            sendControl=app.icon("send","Отправить",()->app.field.fireEvent(new javafx.event.ActionEvent()));
+            recordControl=app.icon("mic","Голосовое",()->{
+                if(!locked){video=!video;w.toggle("videoMode");app.save();update();}
+            });
+            recordControl.addEventFilter(MouseEvent.MOUSE_PRESSED,e->{if(e.getButton()==MouseButton.PRIMARY){pressed=true;hold.playFromStart();}});
+            recordControl.addEventFilter(MouseEvent.MOUSE_RELEASED,e->{pressed=false;hold.stop();if(locked)e.consume();});
+            recordControl.addEventFilter(MouseEvent.MOUSE_EXITED,e->{if(!locked){pressed=false;hold.stop();}});
+            recordControl.addEventFilter(KeyEvent.KEY_PRESSED,e->{if(e.getCode()==KeyCode.SPACE&&!pressed){pressed=true;hold.playFromStart();}});
+            recordControl.addEventFilter(KeyEvent.KEY_RELEASED,e->{pressed=false;hold.stop();});
+            for(Button b:java.util.List.of(recordControl,sendControl)){b.setMinSize(40,40);b.setMaxSize(40,40);b.getStyleClass().add("send-action");}
+            slot.getChildren().setAll(recordControl,sendControl);
         }
-        Button b=app.icon(video?"video":"mic",(video?"Кружок":"Голосовое")+" · нажмите для смены, удерживайте для записи",()->{
-            if(!locked){video=!video;w.toggle("videoMode");app.save();update();}
-        });
-        b.addEventFilter(MouseEvent.MOUSE_PRESSED,e->{if(e.getButton()==MouseButton.PRIMARY){pressed=true;hold.playFromStart();}});
-        b.addEventFilter(MouseEvent.MOUSE_RELEASED,e->{pressed=false;hold.stop();if(locked)e.consume();});
-        b.addEventFilter(MouseEvent.MOUSE_EXITED,e->{if(!locked){pressed=false;hold.stop();}});
-        b.addEventFilter(KeyEvent.KEY_PRESSED,e->{if(e.getCode()==KeyCode.SPACE&&!pressed){pressed=true;hold.playFromStart();}});
-        b.addEventFilter(KeyEvent.KEY_RELEASED,e->{pressed=false;hold.stop();});
-        slot.getChildren().setAll(b);
+        boolean next=!app.field.getText().isBlank();
+        recordControl.setGraphic(app.symbol(video?"video":"mic",20));
+        recordControl.setAccessibleText(video?"Кружок":"Голосовое");
+        recordControl.setTooltip(new Tooltip((video?"Кружок":"Голосовое")+" · нажмите для смены, удерживайте для записи"));
+        if(sending!=null&&sending==next)return;
+        if(next){pressed=false;hold.stop();}
+        sendControl.setVisible(next);sendControl.setFocusTraversable(next);
+        recordControl.setVisible(!next);recordControl.setFocusTraversable(!next);
+        if(sending!=null)ru.astronika.photon.ui.animation.FxMotion.enter(next?sendControl:recordControl,w,"composer",130,0,4);
+        sending=next;
     }
     private long seconds(){return ((pausedAt==0?System.nanoTime():pausedAt)-started)/1_000_000_000L;}
     private String duration(){return "%02d:%02d".formatted(seconds()/60,seconds()%60);}
     void begin(){
         if(locked||!app.field.getText().isBlank()||slot.getScene()==null)return;
-        locked=true;pressed=false;error=null;
+        app.closeMedia();locked=true;pressed=false;error=null;
         live=ready=finishing=false;pausedAt=0;
         if(video){
             try{

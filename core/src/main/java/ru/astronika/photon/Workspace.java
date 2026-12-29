@@ -76,6 +76,40 @@ public final class Workspace {
         for(String k:new String[]{"audio.","circle.","files.","media.","alt.","video.","heading.","inline.","options.","pollClosed.","contact."})set(k+copy,get(k+message));
         return copy;
     }
+    /** Validate the entire recipient/message selection before appending anything.
+     * Forwarded messages and the comment never consume a recipient's unsent draft or reply. */
+    public List<String> forwardMany(List<String> messages,List<String> destinations,String comment,boolean hideAuthor){
+        List<String> sources=new ArrayList<>(new LinkedHashSet<>(messages));
+        List<String> targets=new ArrayList<>(new LinkedHashSet<>(destinations));
+        if(sources.isEmpty()||targets.isEmpty())throw new IllegalArgumentException("Выберите сообщения и получателей");
+        for(String m:sources){
+            String c=get("origin."+m);
+            if(!d.accessible(m)||!list("history."+c).contains(m)||flag("noCopy."+d.root(c))||title(m).isBlank())
+                throw new IllegalArgumentException("Пересылка одного из сообщений запрещена");
+        }
+        for(String c:targets)if(!d.writable(c))throw new IllegalArgumentException("Получатель недоступен");
+        sources.sort(d.byTime());
+        List<String> result=new ArrayList<>();
+        for(String destination:targets){
+            for(String m:sources){
+                String copy=forward(m,destination);
+                if(!hideAuthor)set("forwarded."+copy,value("forwarded."+m,get("author."+m)));
+                result.add(copy);
+            }
+            if(!comment.isBlank())result.add(append(destination,"Я",comment.trim(),false));
+        }
+        return result;
+    }
+    /** Local profile storage has no remote participants. A global intent is permitted
+     * only for the author's messages; the live service enforces its own authorization. */
+    public boolean canDeleteEverywhere(String message){
+        return d.accessible(message)&&get("author."+message).equals("Я");
+    }
+    public void deleteMessages(List<String> ids,boolean everywhere){
+        for(String id:ids)if(!d.accessible(id)||everywhere&&!canDeleteEverywhere(id))
+            throw new IllegalArgumentException("Нет права удалить выбранное сообщение у всех");
+        for(String id:new LinkedHashSet<>(ids))delete(id);
+    }
     String append(String chat,String author,String text,boolean consumeDraft){
         if(text.trim().isEmpty())throw new IllegalArgumentException("Пустое сообщение");
         String i=create("history."+chat,text);
@@ -205,7 +239,7 @@ public final class Workspace {
         for(String key:reactions(i))data.remove(account+".actors."+i+"."+key);
         data.remove(account+".reactions."+i);
         remove("history."+get("origin."+i),i);remove("saved",i);
-        for(String k:new String[]{"title","author","origin","reply","time","tags","heart","pin","audio","circle"})set(k+"."+i,"");
+        for(String k:new String[]{"title","author","origin","reply","time","tags","heart","pin","audio","circle","forwarded"})set(k+"."+i,"");
         if(!audio.isEmpty()&&!data.containsValue(audio))removeAudio.accept(audio);
     }
     public List<String> messages(String chat,String filter,String tag){

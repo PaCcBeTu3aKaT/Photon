@@ -19,7 +19,34 @@ class Thumbnails(private val owner:Activity){
     }
     fun clear(){generation++;cache.evictAll()}
     fun close(){clear();worker.shutdownNow()}
-    fun display(file:File,max:Int,view:ImageView){
+    fun display(file:File,max:Int,view:ImageView,animated:Boolean=false){
+        (view.drawable as? android.graphics.drawable.Animatable)?.stop()
+        if(animated&&android.os.Build.VERSION.SDK_INT>=28){
+            val current=generation;val key=file.path+"@animated"+max
+            view.tag=key;view.setImageDrawable(null)
+            worker.execute{
+                val drawable=runCatching{
+                    android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(file)){decoder,info,_->
+                        val longest=maxOf(info.size.width,info.size.height)
+                        if(longest>max)decoder.setTargetSize((info.size.width.toLong()*max/longest).toInt().coerceAtLeast(1),(info.size.height.toLong()*max/longest).toInt().coerceAtLeast(1))
+                    }
+                }.getOrNull()
+                owner.runOnUiThread{
+                    if(!owner.isDestroyed&&generation==current&&view.tag==key&&view.isAttachedToWindow&&drawable!=null){
+                        view.setImageDrawable(drawable)
+                        if(drawable is android.graphics.drawable.AnimatedImageDrawable){
+                            drawable.repeatCount=android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                            drawable.start()
+                            view.addOnAttachStateChangeListener(object:android.view.View.OnAttachStateChangeListener{
+                                override fun onViewAttachedToWindow(v:android.view.View){if(view.drawable===drawable)drawable.start()}
+                                override fun onViewDetachedFromWindow(v:android.view.View){drawable.stop();view.removeOnAttachStateChangeListener(this)}
+                            })
+                        }
+                    }
+                }
+            }
+            return
+        }
         val id=file.path+"@"+max
         val current=generation
         view.tag=id

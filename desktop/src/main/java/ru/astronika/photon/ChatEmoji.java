@@ -122,8 +122,12 @@ final class ChatEmoji {
         return rows;
     }
     void pick(String msg){
-        Dialog<Void> dialog=new Dialog<>();app.style(dialog);dialog.setTitle(msg==null?"Эмодзи":"Реакции");
+        if(msg==null){app.toggleMedia();return;}
+        Dialog<Void> dialog=new Dialog<>();app.style(dialog);dialog.setTitle("Реакции");
         dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        dialog.getDialogPane().setContent(content(msg,dialog::close));dialog.showAndWait();
+    }
+    javafx.scene.Node content(String msg,Runnable close){
         TextField search=new TextField();search.setPromptText("Поиск по названию или эмодзи");
         ComboBox<String> group=new ComboBox<>();group.getItems().addAll(Emoji.categories);
         group.setValue(w.value("emojiGroup","Все"));
@@ -143,7 +147,7 @@ final class ChatEmoji {
                 Button b=tile(key,()->{
                     if(msg==null){
                         String chosen=Emoji.preferred(w,key);Emoji.used(w,chosen);
-                        app.field.replaceSelection(Emoji.code(w,chosen));dialog.close();app.save();
+                        app.field.replaceSelection(Emoji.code(w,chosen));app.field.requestFocus();app.save();
                     }
                     else toggle(msg,key);
                 });
@@ -159,7 +163,7 @@ final class ChatEmoji {
                     for(String variant:Emoji.variants(key))if(!variant.equals(key)){
                         MenuItem m=new MenuItem("",picture(variant,23));
                         m.setOnAction(ev->{
-                            if(msg==null){app.field.replaceSelection(variant);Emoji.used(w,variant);dialog.close();}
+                            if(msg==null){app.field.replaceSelection(variant);Emoji.used(w,variant);app.field.requestFocus();}
                             else toggle(msg,variant);
                             app.save();
                         });
@@ -182,8 +186,7 @@ final class ChatEmoji {
         grid.setMinSize(356,286);
         VBox body=app.col(search,app.row(group,app.gap(),add),grid,app.row(back,position,app.gap(),next),app.dim("ПКМ · быстрые, любимые и варианты тона"));
 
-        if(msg==null)body.getChildren().add(0,app.row(app.title("Эмодзи"),app.btn("Стикеры",()->{dialog.close();app.attachments.library(app.current(),"Стикеры");}),app.btn("GIF",()->{dialog.close();app.attachments.library(app.current(),"GIF");})));
-        refresh.run();dialog.getDialogPane().setContent(body);dialog.showAndWait();
+        refresh.run();return body;
     }
     private void importEmoji(ComboBox<String> group){
         FileChooser picker=new FileChooser();
