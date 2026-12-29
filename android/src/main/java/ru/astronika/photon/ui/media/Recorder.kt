@@ -1,4 +1,7 @@
-package ru.astronika.photon
+package ru.astronika.photon.ui.media
+
+import ru.astronika.photon.Workspace
+import ru.astronika.photon.ProfileStore
 
 import android.app.Activity
 import android.media.MediaRecorder

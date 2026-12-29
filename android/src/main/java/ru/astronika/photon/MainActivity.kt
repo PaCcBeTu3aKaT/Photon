@@ -1,6 +1,11 @@
 package ru.astronika.photon
 
 import androidx.activity.ComponentActivity
+import ru.astronika.photon.ui.navigation.*
+import ru.astronika.photon.ui.conversation.*
+import ru.astronika.photon.ui.theme.*
+import ru.astronika.photon.ui.media.*
+import android.graphics.Typeface
 import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
@@ -435,20 +440,28 @@ class MainActivity : ComponentActivity() {
         body.addView(text("Удерживайте для настройки",13).apply{setTextColor(dim)})
         q.watch{page=0;refresh()};refresh();dialog.setOnDismissListener{save()};dialog.show()
     }
+    private val theme by lazy { MobileTheme(this) }
+    private val palette get()=Palette.of(light)
+    private var host:FrameLayout?=null
+    private var currentHistory:MobileHistory?=null
+    private var editor:EditText?=null
+    private var editorChat=""
+    private var editorAccount=""
+    private var firstUnread=""
     private val light get() = model.flag("light")
-    private val ink get() = Color.parseColor(if(light) "#202124" else "#eeeeeb")
-    private val bg get() = Color.parseColor(if(light) "#ffffff" else "#1a1b1e")
-    private val panel get() = Color.parseColor(if(light) "#eaecec" else "#292b2e")
-    private val accent get() = Color.parseColor(if(light) "#d5e6db" else "#3a4941")
-    private val dim get() = Color.parseColor(if(light) "#53585a" else "#b1b2b5")
+    private val ink get() = theme.color(palette.text())
+    private val bg get() = theme.color(palette.base())
+    private val panel get() = theme.color(palette.surface())
+    private val accent get() = theme.color(palette.outgoing())
+    private val dim get() = theme.color(palette.muted())
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
     private fun box(horizontal:Boolean=false)=LinearLayout(this).apply {
         orientation=if(horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         gravity=if(horizontal) Gravity.CENTER_VERTICAL else Gravity.START
     }
-    private fun shape(color:Int,r:Int=9)=GradientDrawable().apply { setColor(color);cornerRadius=dp(r).toFloat() }
+    private fun shape(color:Int,r:Int=9)=theme.shape(color,dp(r).toFloat())
     private fun text(value:String,size:Int=16,action:(()->Unit)?=null)=TextView(this).apply {
-        setText(value);setTextColor(ink);textSize=(size+if(model.flag("large"))2 else 0).toFloat()
+        typeface=theme.regular;setText(value);setTextColor(ink);textSize=(size+if(model.flag("large"))2 else 0).toFloat()
         setPadding(dp(11),dp(8),dp(11),dp(8));gravity=Gravity.CENTER_VERTICAL
         if(action!=null){minimumHeight=dp(48);setOnClickListener{action()}}
     }
@@ -466,7 +479,7 @@ class MainActivity : ComponentActivity() {
         fill(scroll);return scroll
     }
     private fun input(h:String,value:String="")=EditText(this).apply {
-        setText(value);hint=h;setHintTextColor(dim);setTextColor(ink);background=shape(panel)
+        typeface=theme.regular;setText(value);hint=h;setHintTextColor(dim);setTextColor(ink);background=shape(panel)
         setPadding(dp(12),dp(10),dp(12),dp(10));textSize=16f;minHeight=dp(48)
     }
     private fun EditText.watch(f:(String)->Unit) {
@@ -552,7 +565,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun home(){server="";screen="list";draw()}
     private fun open(id:String){if(!model.d.visible(id))return
-        returnToSearch=null;chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
+        returnToSearch=null;chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();firstUnread=jump;model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
     private fun account(id:String){
         val target=runCatching{ProfileStore.directory(filesDir,id)}.getOrElse{toast("Ошибка хранилища");finish();return}
         live.disconnect();player?.release();player=null;routes.clear();foldedReplies.clear();thumbs.clear();model.switchTo(id);mediaDir=target
@@ -565,7 +578,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun rail():View{
-        val v=box();v.setPadding(dp(4),dp(4),dp(4),dp(4));v.setBackgroundColor(if(light)panel else Color.parseColor("#141516"))
+        val v=box();v.setPadding(dp(4),dp(4),dp(4),dp(4));v.setBackgroundColor(theme.color(palette.rail()))
         val links=box()
         links.addView(icon(R.drawable.ic_messages_square,"Сообщения",server==""){home()})
         links.addView(icon(R.drawable.ic_server,"Серверы",server!=""){expanded=!expanded;draw()})
@@ -613,6 +626,10 @@ class MainActivity : ComponentActivity() {
     private fun draw(){
         if(isDestroyed || isFinishing) return
         save()
+        val oldEditor=editor
+        val restoreEditor=screen=="chat"&&editorChat==chat&&editorAccount==model.account()&&oldEditor?.hasFocus()==true
+        val selectionStart=oldEditor?.selectionStart?:0;val selectionEnd=oldEditor?.selectionEnd?:0
+        editor=null;currentHistory=null;scrollChat=null
         val root=box(true);root.setBackgroundColor(bg)
         root.setOnApplyWindowInsetsListener{view,insets->
             @Suppress("DEPRECATION")
@@ -621,7 +638,7 @@ class MainActivity : ComponentActivity() {
         }
         if(railVisible&&(screen=="list"||screen=="chat"&&model.flag("always")))root.addView(rail(),dp(56),-1)
         val v=box();v.setPadding(dp(6),0,dp(6),dp(6));root.addView(v,LinearLayout.LayoutParams(0,-1,1f))
-        val h=box(true)
+        val h=box(true);h.setBackgroundColor(theme.color(palette.sidebar()))
         h.addView(icon(if(screen=="list")R.drawable.ic_panel_left else R.drawable.ic_arrow_left,"Навигация"){
             if(screen=="chat"&&model.d.parent(chat)!="")parentThread()
             else{if(screen=="list")railVisible=!railVisible else screen=if(screen=="details")"chat" else "list";draw()}
@@ -636,7 +653,7 @@ class MainActivity : ComponentActivity() {
         val contact=screen=="chat"&&chat!="feed"&&chat!="saved"
         if(contact)h.addView(avatar("avatar.$chat",title){details()},dp(36),dp(36))
         h.fill(text(title,17).apply{
-            maxLines=1;ellipsize=TextUtils.TruncateAt.END
+            typeface=theme.bold;maxLines=1;ellipsize=TextUtils.TruncateAt.END
             if(contact)setOnClickListener{details()}
         })
         if(screen=="list")h.addView(icon(R.drawable.ic_plus,"Создать"){create()})
@@ -652,7 +669,12 @@ class MainActivity : ComponentActivity() {
             "details"->detailsPage(v)
             else->settings(v)
         }
-        setContentView(root)
+        val frame=host?:FrameLayout(this).also{host=it;setContentView(it)}
+        frame.removeAllViews();frame.addView(root,FrameLayout.LayoutParams(-1,-1))
+        if(restoreEditor)editor?.let{input->
+            input.requestFocus();val length=input.text.length
+            input.setSelection(selectionStart.coerceIn(0,length),selectionEnd.coerceIn(0,length))
+        }
     }
     private fun create(){
         if(server!=""){ask("Комната"){model.create("rooms.$server",it)};return}
@@ -669,59 +691,67 @@ class MainActivity : ComponentActivity() {
         v.addView(HorizontalScrollView(this).apply{addView(row)})
     }
     private fun list(v:LinearLayout){
-        val content=box()
-        if(server!=""){
-            content.addView(text("Управление сервером"){panel{pages.community(server)}})
-            for(category in listOf("")+model.list("categories.$server")){
-                if(category!=""){
-                    content.addView(text(model.title(category),14){model.toggle("closed.$category");draw()})
-                    if(model.flag("closed.$category"))continue
-                }
-                for(c in model.list("rooms.$server").sortedBy{!model.flag("important.$it")}){
-                    if(model.get("category.$c")!=category||model.flag("hidden.$c")||!model.d.visible(c))continue
-                    content.addView(text("#   "+model.title(c)){open(c)})
-                }
-            }
-            content.addView(text("Голосовые комнаты",13))
-            content.addView(text("Общая комната"){call=model.title(server);draw()})
-            v.scrolling(content);return
-        }
-        fun refresh(){
-            content.removeAllViews()
-            content.addView(text(if(archive)"Все переписки" else "Архив",15){archive=!archive;draw()})
-            content.addView(text("Избранное",15){open("saved")})
-            content.addView(text("Ленты сообществ",15){panel{pages.feeds()}})
-            content.addView(text("Поиск по сообщениям",15){searchPage("",search)})
-            val chats=model.chats(tab,archive,search)
-            for(f in listOf("")+model.list("folders")){
-                if(f!=""){
-                    content.addView(text((if(model.flag("closed.$f"))"›  " else "⌄  ")+model.title(f)){model.toggle("closed.$f");draw()})
-                    if(model.flag("closed.$f")&&search=="")continue
-                }
-                for(c in chats.filter{model.get("folder.$it")==f}){
-                    val r=box(true);r.setPadding(dp(6),dp(5),dp(6),dp(5))
-                    r.addView(avatar("avatar.$c",model.title(c)){open(c)},dp(40),dp(40))
-                    r.fill(box().apply{
-                        addView(text(model.title(c),16).apply{maxLines=1;setPadding(dp(9),dp(4),0,0)})
-                        addView(text(Markup.preview(model,model.title(model.last(c))),13).apply{setTextColor(dim);maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(9),dp(3),0,dp(6))})
-                    })
-                    r.setOnClickListener{open(c)}
-                    r.setOnLongClickListener{
-                        choose(model.title(c),listOf(if(archive)"Восстановить" else "В архив","Папка","Вкладки","Переименовать")){n->
+        val list=ListView(this).apply{divider=null;dividerHeight=0;setBackgroundColor(bg)}
+        val adapter=NavigationAdapter(this){ entry ->
+            val id=entry.id()
+            when(entry.kind()){
+                NavigationData.Kind.CHAT -> {
+                    val row=ChatRowView(this,avatar("avatar.$id",model.title(id)){open(id)},
+                        NavigationData.row(model,id,tab),theme,palette,model.flag("dense"))
+                    row.setOnClickListener{open(id)}
+                    row.setOnLongClickListener{
+                        choose(model.title(id),listOf(if(archive)"Восстановить" else "В архив","Папка","Вкладки","Переименовать",
+                            if(id in model.list("top.$tab"))"Открепить" else "Закрепить",
+                            if(model.flag("quiet.$id"))"Включить уведомления" else "Отключить уведомления")){n->
                             when(n){
-                                0->model.toggle("arch.$c")
-                                1->{val folders=listOf("")+model.list("folders");choose("Папка",folders.map{if(it=="")"Без папки" else model.title(it)}){model.set("folder.$c",folders[it])}}
-                                2->{val groups=model.list("tabs");choose("Вкладки",groups.map{(if(model.list("group.$it").contains(c))"✓ " else "")+model.title(it)}){model.d.membership(groups[it],c)}}
-                                else->ask("Название",model.title(c)){model.set("title.$c",it)}
+                                0->model.toggle("arch.$id")
+                                1->{val folders=listOf("")+model.list("folders");choose("Папка",folders.map{if(it=="")"Без папки" else model.title(it)}){model.set("folder.$id",folders[it])}}
+                                2->{val groups=model.list("tabs");choose("Вкладки",groups.map{(if(model.list("group.$it").contains(id))"✓ " else "")+model.title(it)}){model.d.membership(groups[it],id)}}
+                                3->ask("Название",model.title(id)){model.set("title.$id",it)}
+                                4->model.flip("top.$tab",id)
+                                5->model.toggle("quiet.$id")
                             }
                         };true
                     }
-                    content.addView(r)
+                    row
+                }
+                NavigationData.Kind.FOLDER,NavigationData.Kind.CATEGORY->text(
+                    (if(model.flag("closed.$id"))"›  " else "⌄  ")+model.title(id),14){
+                    model.toggle("closed.$id")
+                    draw()
+                }.apply{typeface=theme.bold;setTextColor(dim)}
+                NavigationData.Kind.TEXT_ROOM,NavigationData.Kind.VOICE_ROOM->{
+                    val voice=entry.kind()==NavigationData.Kind.VOICE_ROOM
+                    val unread=model.list("unread.$id").size
+                    text((if(voice)"◉   " else "#   ")+model.title(id)+(if(unread>0)"  · $unread" else "")){
+                        if(voice){call=model.title(id);draw()}else open(id)
+                    }.apply{
+                        if(unread>0)typeface=theme.bold
+                        setOnLongClickListener{panel{pages.room(server,id)};true}
+                    }
                 }
             }
         }
-        v.addView(input("Поиск",search).apply{watch{search=it;refresh()}})
-        tabs(v,"tabs",tab){tab=it};refresh();v.scrolling(content)
+        list.adapter=adapter
+        if(server!=""){
+            v.addView(text("Управление сервером"){panel{pages.community(server)}})
+            adapter.replace(NavigationData.rooms(model,server));v.fill(list)
+            v.addView(text("Создать комнату"){ask("Комната"){name->open(model.create("rooms.$server",name))}})
+            v.addView(text("Общая голосовая · макет",14){call=model.title(server);draw()})
+            return
+        }
+        fun refresh(){adapter.replace(NavigationData.chats(model,tab,archive,search))}
+        v.addView(input("Поиск по чатам",search).apply{watch{search=it;refresh()}})
+        tabs(v,"tabs",tab){tab=it}
+        val links=box(true)
+        links.fill(text(if(archive)"Все переписки" else "Архив",14){archive=!archive;draw()})
+        links.fill(text("Избранное",14){open("saved")})
+        v.addView(links)
+        val actions=box(true)
+        actions.fill(text("Ленты",14){panel{pages.feeds()}})
+        actions.fill(text("Поиск сообщений",14){searchPage("",search)})
+        v.addView(actions)
+        refresh();v.fill(list)
     }
     private val camera by lazy { CircleCapture(this,model) }
     private val recorder by lazy { Recorder(this,model) }
@@ -818,7 +848,9 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun react(id:String,key:String){
-        remember();guarded{model.react(id,key)};draw()
+        guarded{model.react(id,key)}
+        if(screen=="chat"&&currentHistory!=null){currentHistory?.refresh(visibleMessages(),false);save()}
+        else draw()
     }
     private fun chooseEmoji(id:String,insert:EditText?=null){
         val body=box()
@@ -1038,6 +1070,10 @@ class MainActivity : ComponentActivity() {
         }
         return view
     }
+    private fun visibleMessages():List<String>{
+        val all=model.messages(chat,filter,tag)
+        return if(model.d.parent(chat)!=""&&filter==""&&foldedReplies.isNotEmpty())all.filterNot{model.d.folded(it,foldedReplies)} else all
+    }
     private fun messages(v:LinearLayout){
         if(model.flag("wall.$chat"))v.background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(bg,accent))
         returnToSearch?.let{resume->
@@ -1067,9 +1103,9 @@ class MainActivity : ComponentActivity() {
         }
         val threadView=model.d.parent(chat)!=""
         val allMessages=model.messages(chat,filter,tag)
-        val parents=if(threadView)allMessages.map{model.get("reply.$it")}.toHashSet() else emptySet<String>()
+        val parents=if(threadView)allMessages.map{model.get("reply.$it")}.toHashSet() else hashSetOf<String>()
         if(jump!="")foldedReplies.clear()
-        val ids=if(threadView&&filter==""&&foldedReplies.isNotEmpty())allMessages.filterNot{model.d.folded(it,foldedReplies)} else allMessages
+        val ids=visibleMessages().toMutableList()
         if(threadView){
             val tools=box(true)
             tools.fill(text("‹  "+model.d.path(model.d.parent(chat)),14){parentThread()}.apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
@@ -1088,22 +1124,24 @@ class MainActivity : ComponentActivity() {
             override fun getItem(position:Int)=ids[position]
             override fun getItemId(position:Int)=position.toLong()
             override fun getView(position:Int,convertView:View?,parent:ViewGroup):View{
-            val body=box()
+            val body=(convertView as? LinearLayout ?: box()).apply{removeAllViews();setBackgroundColor(Color.TRANSPARENT)}
             val i=ids[position]
             if(currentChat!=chat||!model.d.accessible(i))return body
-            val own=model.get("author.$i")=="Я"
+            val previous=ids.getOrNull(position-1).orEmpty()
+            val presentation=MessagePresentation.row(model,currentChat,i,previous)
+            val own=presentation.own()
             val card=box()
             if(i==target)body.setBackgroundColor(accent)
-            val previous=ids.getOrNull(position-1).orEmpty()
-            val day=model.time(i,"dd.MM.yyyy")!=model.time(previous,"dd.MM.yyyy")
-            if(day)body.addView(text(model.time(i,"dd.MM.yyyy"),12).apply{gravity=Gravity.CENTER;setTextColor(dim)})
-            if(server==""&&!model.flag("flat"))card.background=shape(if(own)accent else panel,6)
+            val day=presentation.newDay()
+            if(day)body.addView(text(presentation.date(),12).apply{gravity=Gravity.CENTER;setTextColor(dim)})
+            if(i==firstUnread)body.addView(text("Непрочитанные сообщения",12).apply{gravity=Gravity.CENTER;setTextColor(theme.color(palette.accent()))})
+            if(!presentation.flat())card.background=shape(if(own)accent else panel,6)
             val who=when{
                 model.d.feed(chat)||chat=="saved"->model.title(model.get("origin.$i"))
                 model.get("type.$chat")=="Контакт"||own->""
                 else->model.get("author.$i")
             }
-            if(who!=""&&(day||model.d.feed(chat)||chat=="saved"||model.get("author.$previous")!=model.get("author.$i")||model.number("time.$i")-model.number("time.$previous")>300000))card.addView(text(who,12).apply{setTextColor(dim);setPadding(dp(10),dp(5),dp(10),0)})
+            if(who!=""&&(presentation.groupStart()||model.d.feed(chat)||chat=="saved"))card.addView(text(who,12).apply{setTextColor(dim);setPadding(dp(10),dp(5),dp(10),0)})
             if(model.get("reply.$i")!="")card.addView(text("› "+model.d.quote(i),13){
                 val ref=model.get("reply.$i")
                 if(model.d.accessible(ref)){model.set("return.$chat",i);toMessage(model.get("origin.$ref"),ref)}
@@ -1187,11 +1225,26 @@ class MainActivity : ComponentActivity() {
                 if(i in chosen)card.background=shape(panel,6).apply{setStroke(dp(2),ink)}
                 card.setOnClickListener{remember();if(!chosen.add(i))chosen.remove(i);draw()}
             }else card.setOnLongClickListener{messageMenu(i,own);true}
-            body.addView(card,LinearLayout.LayoutParams(-2,-2).apply{gravity=if(own) Gravity.END else Gravity.START;setMargins(if(own)dp(24) else 0,dp(4),if(own)0 else dp(24),dp(2))})
+            body.addView(card,LinearLayout.LayoutParams(if(presentation.flat())-1 else -2,-2).apply{
+                gravity=if(own&&!presentation.flat()) Gravity.END else Gravity.START
+                setMargins(if(own&&!presentation.flat())dp(24) else dp(4),dp(if(presentation.groupStart())6 else 1),if(!own&&!presentation.flat())dp(24) else dp(4),dp(2))
+            })
             return body
             }
         }
-        v.fill(scroll);scrollChat=scroll
+        val historyFrame=FrameLayout(this)
+        historyFrame.addView(scroll,FrameLayout.LayoutParams(-1,-1))
+        val latest=icon(R.drawable.ic_chevron_down,"К последнему сообщению"){if(ids.isNotEmpty())scroll.setSelection(ids.lastIndex)}
+        latest.background=shape(panel,6);latest.visibility=View.GONE
+        historyFrame.addView(latest,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.END).apply{setMargins(0,0,dp(13),dp(12))})
+        scroll.setOnScrollListener(object:AbsListView.OnScrollListener{
+            override fun onScrollStateChanged(view:AbsListView?,state:Int){}
+            override fun onScroll(view:AbsListView?,first:Int,visible:Int,total:Int){
+                latest.visibility=if(total>first+visible)View.VISIBLE else View.GONE
+            }
+        })
+        v.fill(historyFrame);scrollChat=scroll
+        currentHistory=MobileHistory(ids,scroll,scroll.adapter as BaseAdapter)
         val index=ids.indexOf(target).takeIf{it>=0}?:restoreY?:model.get("anchor.$chat").toIntOrNull()?:if(threadView&&model.value("discussionOrder.$chat","По времени")!="По времени")0 else ids.lastIndex
         restoreY=null;jump=""
         if(ids.isNotEmpty())scroll.setSelection(index.coerceIn(ids.indices))
@@ -1199,9 +1252,12 @@ class MainActivity : ComponentActivity() {
         if(model.d.feed(chat))return
         if(model.flag("blocked.$chat")){v.addView(text("Разблокировать"){model.toggle("blocked.$chat");draw()});return}
         if(!model.d.writable(chat))return
-        if(model.d.accessible(model.get("reply.$chat")))v.addView(text("×   Ответ · "+model.d.quote(chat),13){model.set("reply.$chat","");model.set("quote.$chat","");draw()})
-        val composer=box(true)
+        val reply=text("×   Ответ · "+model.d.quote(chat),13){model.set("reply.$chat","");model.set("quote.$chat","");draw()}
+        reply.visibility=if(model.d.accessible(model.get("reply.$chat")))View.VISIBLE else View.GONE
+        v.addView(reply)
+        val composer=box(true).apply{setPadding(dp(3),dp(3),dp(3),dp(3));background=shape(panel,6)}
         val field=input("Сообщение…",model.get("draft.$chat"))
+        editor=field;editorChat=chat;editorAccount=model.account()
         field.maxLines=4
         composer.addView(icon(R.drawable.ic_paperclip,"Вложения"){chooseMedia()})
         composer.fill(field)
@@ -1212,7 +1268,13 @@ class MainActivity : ComponentActivity() {
                 composer.addView(icon(R.drawable.ic_send,"Отправить"){
                     model.set("anchor.$chat","");val i=model.send(chat,"Я",field.text.toString())
                     if(chat=="saved")model.add("saved",i)
-                    tag="";filter="";draw()
+                    if(threadView)parents.add(model.get("reply.$i"))
+                    val filtered=tag!=""||filter!=""
+                    tag="";filter=""
+                    if(filtered){draw()}else{
+                        field.setText("");reply.visibility=View.GONE
+                        currentHistory?.refresh(visibleMessages(),true);save()
+                    }
                 })
             }else{
                 val b=icon(if(recorder.video)R.drawable.ic_video else R.drawable.ic_mic,
@@ -1295,7 +1357,7 @@ class MainActivity : ComponentActivity() {
                 content.addView(text(n,13));content.addView(input(n,model.get(k)).apply{watch{model.set(k,it)}})
             }
         }else{
-            for((k,n) in mapOf("phosphor" to "Иконки Phosphor вместо Lucide","light" to "Светлая тема","large" to "Крупный шрифт","always" to "Панель в переписке","flat" to "Сообщения без пузырей","quick" to "Ярлык избранного")){
+            for((k,n) in mapOf("phosphor" to "Иконки Phosphor вместо Lucide","light" to "Светлая тема","dense" to "Плотный список чатов","large" to "Крупный шрифт","always" to "Панель в переписке","flat" to "Сообщения без пузырей","quick" to "Ярлык избранного")){
                 content.addView(text((if(model.flag(k))"✓  " else "○  ")+n){model.toggle(k);draw()})
             }
             content.addView(text("Профиль"){screen="profile";draw()})

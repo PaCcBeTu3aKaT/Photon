@@ -97,7 +97,7 @@ final class Voice {
                 discard();app.info("Микрофон недоступен","Проверьте устройство записи и разрешение на использование микрофона.");return;
             }
         }
-        started=System.nanoTime();timer.setText("00:00");clock.playFromStart();
+        started=System.nanoTime();timer.getStyleClass().add("recording-time");timer.setText("00:00");clock.playFromStart();
         Button cancel=app.cls(app.btn("Отменить",this::confirm),"danger");
         send=app.icon("send","Отправить запись",()->complete(true));send.setDisable(video);
         preview.setText(video?"Просмотр":"Прослушать");preview.setDisable(video);
@@ -107,7 +107,7 @@ final class Voice {
             if(pausedAt==0){line.stop();pausedAt=System.nanoTime();pause.setText("Продолжить");}
             else{started+=System.nanoTime()-pausedAt;pausedAt=0;line.start();pause.setText("Пауза");}
         });
-        HBox bar=app.row(app.cls(app.label("●"),"danger"),timer,app.gap(),send);
+        HBox bar=app.cls(app.row(app.cls(app.label("●"),"danger"),timer,app.gap(),send),"recording-bar");
         StackPane recording=new StackPane(bar,cancel);
         HBox actions=app.row(app.gap(),preview);
         if(video){
