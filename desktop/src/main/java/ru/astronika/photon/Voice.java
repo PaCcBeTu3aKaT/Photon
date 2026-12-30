@@ -128,7 +128,7 @@ final class Voice {
         }else actions.getChildren().add(pause);
         var body=app.col(actions,recording);HBox.setHgrow(body,Priority.ALWAYS);
         compose.getChildren().setAll(body);
-        app.root.setRight(null);app.root.getLeft().setDisable(true);
+        app.closeRight();app.root.getLeft().setDisable(true);
         VBox parent=(VBox)compose.getParent();
         for(var node:parent.getChildren())if(node!=compose){
             node.setDisable(true);node.getStyleClass().add("recording-background");

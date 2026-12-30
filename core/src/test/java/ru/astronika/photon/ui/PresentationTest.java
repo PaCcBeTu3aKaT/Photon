@@ -8,6 +8,19 @@ import ru.astronika.photon.ui.theme.Palette;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class PresentationTest {
+    @Test void folderNavigationAndEmojiAppearance() throws Exception {
+        Workspace w=new Workspace(null);String chat=w.get("current"),folder=w.create("folders","Отдельная");
+        w.set("draft."+chat,"сохранить");
+        assertTrue(NavigationData.moveToFolder(w,chat,folder));assertFalse(NavigationData.moveToFolder(w,chat,"absent"));
+        var entry=new NavigationData.Entry(NavigationData.Kind.CHAT,chat);
+        assertFalse(NavigationData.folderView(w,"",false,"","").contains(entry));
+        assertTrue(NavigationData.folderView(w,"",false,"",folder).contains(entry));
+        assertEquals("сохранить",w.get("draft."+chat));
+        var pack=ru.astronika.photon.ui.media.EmojiAppearance.SYSTEM;
+        assertEquals(pack,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
+        ru.astronika.photon.ui.media.EmojiAppearance.TWEMOJI.select(w);
+        assertTrue(ru.astronika.photon.ui.media.EmojiAppearance.selected(w).twemoji(ru.astronika.photon.Emoji.index("😀")));
+    }
     @Test void foldersPinSearchAndDraft() throws Exception {
         Workspace w=new Workspace(null);
         String chat=w.get("current"), folder=w.create("folders","Тестовая папка");

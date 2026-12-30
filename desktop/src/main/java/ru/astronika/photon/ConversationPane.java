@@ -36,7 +36,7 @@ final class ConversationPane extends VBox {
         if(!post.isEmpty()){
             Button source=a.btn("",()->{if(w.d.accessible(post)){close();a.go(w.get("origin."+post),post);}});
             source.setText(w.d.accessible(post)?a.pages.summary(post):"Исходное сообщение удалено");
-            source.setMaxWidth(Double.MAX_VALUE);source.setWrapText(true);source.getStyleClass().add("reply");
+            source.setMaxWidth(Double.MAX_VALUE);source.setWrapText(true);source.getStyleClass().addAll("reply","thread-source");
             source.setId("thread-source");getChildren().add(source);
         }
         search.setPromptText("Найти сообщение");search.setMinWidth(60);HBox.setHgrow(search,Priority.ALWAYS);
@@ -53,11 +53,12 @@ final class ConversationPane extends VBox {
         }
         rows.setPlaceholder(a.dim("Пока нет сообщений"));VBox.setVgrow(rows,Priority.ALWAYS);
         rows.setCellFactory(view->new ListCell<>(){
+            {setMinWidth(0);prefWidthProperty().bind(view.widthProperty().subtract(14));}
             @Override protected void updateItem(String m,boolean empty){
                 super.updateItem(m,empty);setGraphic(null);
                 if(empty||!valid()||!w.d.accessible(m))return;
-                VBox row=a.col();row.setPadding(new Insets(6,4,8,4));row.setSpacing(3);
-                row.prefWidthProperty().bind(view.widthProperty().subtract(20));
+                VBox row=a.col();if(discussion)row.getStyleClass().add("thread-reply");row.setPadding(new Insets(6,4,8,4));row.setSpacing(3);
+                row.setMinWidth(0);row.prefWidthProperty().bind(widthProperty().subtract(8));
                 Button respond=a.icon("reply","Ответить",()->{
                     if(valid()&&w.d.writable(chat)){w.d.reply(chat,m,"");a.syncDraft(chat);a.save();input.requestFocus();}
                 });
@@ -90,7 +91,7 @@ final class ConversationPane extends VBox {
         });
         reply=a.cls(a.btn("",()->{w.set("reply."+chat,"");w.set("quote."+chat,"");a.syncDraft(chat);a.save();}),"reply");
         reply.setMaxWidth(Double.MAX_VALUE);
-        input.setPromptText(discussion?"Ответить…":"Сообщение…");input.setWrapText(true);input.setPrefRowCount(2);
+        input.setPromptText(discussion?"Ответить…":"Сообщение…");input.setWrapText(true);input.setStyle("-fx-font-size:"+a.composerFont()+"px;");input.setPrefRowCount(2);
         input.setMinWidth(40);HBox.setHgrow(input,Priority.ALWAYS);
         input.textProperty().addListener((o,b,t)->{
             if(valid()&&!t.equals(w.get("draft."+chat))){w.set("draft."+chat,t);a.syncDraft(chat);a.delay.playFromStart();}
@@ -144,6 +145,6 @@ final class ConversationPane extends VBox {
     void focus(){if(window!=null){window.setIconified(false);window.toFront();}input.requestFocus();}
     void close(){
         if(window!=null)window.close();
-        else if(a.root.getRight()==this){a.root.setRight(null);a.layoutPanels();}
+        else if(a.root.getRight()==this){a.closeRight();}
     }
 }

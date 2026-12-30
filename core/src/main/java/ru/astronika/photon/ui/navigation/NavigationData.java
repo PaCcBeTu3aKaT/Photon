@@ -33,6 +33,17 @@ public final class NavigationData {
         if(system && "Снизу".equals(w.get("archivePosition")))rows.add(new Entry(Kind.ARCHIVE,"archive"));
         return rows;
     }
+    /** A folder is a navigable view; search and archive remain independent. */
+    public static List<Entry> folderView(Workspace w,String tab,boolean archive,String query,String folder) {
+        if(archive||!query.isBlank())return chats(w,tab,archive,query);
+        if(w.list("folders").contains(folder))
+            return w.chats(tab,false,"").stream().filter(id->folder.equals(w.get("folder."+id))).map(id->new Entry(Kind.CHAT,id)).toList();
+        return chats(w,tab,false,"").stream().filter(e->e.kind()!=Kind.CHAT||w.get("folder."+e.id()).isEmpty()||w.list("top."+tab).contains(e.id())).toList();
+    }
+    public static boolean moveToFolder(Workspace w,String chat,String folder) {
+        if(!w.list("chats").contains(chat)||(!folder.isEmpty()&&!w.list("folders").contains(folder)))return false;
+        w.set("folder."+chat,folder);return true;
+    }
     public static List<Entry> rooms(Workspace w, String server) {
         List<Entry> rows = new ArrayList<>();
         List<String> categories=w.list("categories."+server);

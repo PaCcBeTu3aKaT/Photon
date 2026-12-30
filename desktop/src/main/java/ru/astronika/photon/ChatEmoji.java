@@ -9,11 +9,15 @@ import javafx.scene.control.*;
 import javafx.scene.image.*;
 import javafx.scene.layout.*;
 import javafx.stage.*;
+import ru.astronika.photon.ui.media.EmojiAppearance;
+import javafx.scene.text.Font;
 
 final class ChatEmoji {
     private final Photon app;
     private final Workspace w;
     private final Image atlas=new Image(getClass().getResourceAsStream("/emoji.png"));
+    private Image twemoji;
+    private final String systemFamily=List.of("Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","Noto Emoji").stream().filter(Font.getFamilies()::contains).findFirst().orElse("");
     private final Map<String, Image> custom=new LinkedHashMap<>(64,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<String,Image> e){return size()>96;}
     };
@@ -30,7 +34,12 @@ final class ChatEmoji {
         }else{
             int i=Emoji.index(key);
             if(i<0)return app.label(key);
-            v=new ImageView(atlas);
+            EmojiAppearance pack=EmojiAppearance.selected(w);
+            if(pack==EmojiAppearance.SYSTEM&&!systemFamily.isEmpty()){
+                Label nativeEmoji=new Label(key);nativeEmoji.setStyle("-fx-font-family:'"+systemFamily+"';-fx-font-size:"+size+"px;");return nativeEmoji;
+            }
+            if(pack.twemoji(i)&&twemoji==null)twemoji=new Image(getClass().getResourceAsStream("/emoji-twemoji.png"));
+            v=new ImageView(pack.twemoji(i)?twemoji:atlas);
             v.setViewport(new Rectangle2D(i%64*32,i/64*32,32,32));
         }
         v.setFitWidth(size);v.setFitHeight(size);v.setPreserveRatio(true);
@@ -45,7 +54,7 @@ final class ChatEmoji {
                 var matches=CLUSTER.matcher(run.text);int start=0;
                 while(matches.find()){
                     String key=matches.group();
-                    if(Emoji.index(key)<0||w.flag("systemEmoji"))continue;
+                    if(Emoji.index(key)<0)continue;
                     if(matches.start()>start)flow.getChildren().add(new javafx.scene.text.Text(run.text.substring(start,matches.start())));
                     flow.getChildren().add(picture(key,w.flag("large")?20:18));
                     start=matches.end();
@@ -82,7 +91,7 @@ final class ChatEmoji {
         return b;
     }
     void toggle(String msg,String key){
-        try{w.react(msg,key);}catch(IllegalArgumentException ex){app.info("Реакции",ex.getMessage());return;}app.save();app.history.refresh();
+        try{w.react(msg,key);}catch(IllegalArgumentException ex){app.info("Реакции",ex.getMessage());return;}Emoji.used(w,key);app.save();if(app.history!=null)app.history.refresh();for(var pane:app.windows.values())pane.refresh();
     }
     CustomMenuItem strip(ContextMenu menu,String msg){
         HBox row=app.row();row.setSpacing(1);
@@ -123,9 +132,7 @@ final class ChatEmoji {
     }
     void pick(String msg){
         if(msg==null){app.toggleMedia();return;}
-        Dialog<Void> dialog=new Dialog<>();app.style(dialog);dialog.setTitle("Реакции");
-        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
-        dialog.getDialogPane().setContent(content(msg,dialog::close));dialog.showAndWait();
+        app.showReactions(msg);
     }
     javafx.scene.Node content(String msg,Runnable close){
         TextField search=new TextField();search.setPromptText("Поиск по названию или эмодзи");
@@ -152,8 +159,7 @@ final class ChatEmoji {
                     else toggle(msg,key);
                 });
                 if(msg!=null&&w.actors(msg,key).contains("Я"))app.cls(b,"mineReaction");
-                if(msg!=null)b.setOnAction(e->{toggle(msg,key);b.getStyleClass().remove("mineReaction");
-                    if(w.actors(msg,key).contains("Я"))app.cls(b,"mineReaction");});
+                if(msg!=null)b.setOnAction(e->{toggle(msg,key);close.run();});
                 b.setOnContextMenuRequested(e->{
                     ContextMenu menu=new ContextMenu();
                     Map<String,Runnable> choices=new LinkedHashMap<>();

@@ -29,6 +29,10 @@ class MainActivity : ComponentActivity() {
     private var tab = ""
     private var tag = ""
     private var archive = false
+    private var folder = ""
+    private var navigationDirection=1
+    private var reactionOverlay:FrameLayout?=null
+    private val emojiArtwork by lazy { EmojiArtwork(this,model) }
     private var connectionState=ConnectionState.LOCAL
     private var navigationTitle:TextView?=null
     private var titleKey=""
@@ -48,11 +52,11 @@ class MainActivity : ComponentActivity() {
     private fun updateConnection(state:ConnectionState){
         connectionState=state
         navigationTitle?.let{v->
-            val value=state.title(if(archive)"Архив" else "Фотон")
+            val value=state.title(if(archive)"Архив" else if(folder.isNotEmpty())model.title(folder) else "Фотон")
             if(v.text.toString()!=value){v.text=value;animateIn(v,"title",12)}
         }
     }
-    private fun toggleArchive(){archive=!archive;tab="";search="";draw()}
+    private fun toggleArchive(){if(folder.isNotEmpty()){folder="";archive=false;navigationDirection=-1}else{archive=!archive;navigationDirection=if(archive)1 else -1};tab="";search="";draw()}
 
     private var expanded = false
     private var railVisible = true
@@ -583,16 +587,18 @@ class MainActivity : ComponentActivity() {
         super.onPause()}
 
     @Deprecated("Legacy navigation")
-    override fun onBackPressed(){if(::model.isInitialized&&recorder.active)discardPrompt()
+    override fun onBackPressed(){if(reactionOverlay!=null)closeReactions()
+        else if(::model.isInitialized&&recorder.active)discardPrompt()
         else if(screen=="details"){screen="chat";draw()}
         else if(screen=="chat"&&model.d.parent(chat)!="")parentThread()
-        else if(screen!="list"){screen="list";draw()}else if(server!=""){home()}else finish()}
+        else if(screen!="list"){screen="list";draw()}else if(folder.isNotEmpty()||archive){toggleArchive()}else if(server!=""){home()}else finish()}
     private fun parentThread(){
         val post=model.get("post.$chat")
         toMessage(model.d.parent(chat),if(model.d.accessible(post))post else "")
     }
-    private fun home(){server="";archive=false;screen="list";draw()}
+    private fun home(){server="";archive=false;folder="";screen="list";draw()}
     private fun open(id:String){if(!model.d.visible(id))return
+        navigationDirection=if(screen=="chat"&&model.list("chats").indexOf(id)<model.list("chats").indexOf(chat))-1 else 1
         returnToSearch=null;chat=id;filter="";jump=model.list("unread.$id").firstOrNull().orEmpty();firstUnread=jump;model.d.read(id);restoreY=null;selecting=false;chosen.clear();expandedReactions.clear();screen="chat";tag="";model.set("current"+if(server=="")"" else ".$server",id);draw()}
     private fun account(id:String){
         val target=runCatching{ProfileStore.directory(filesDir,id)}.getOrElse{toast("Ошибка хранилища");finish();return}
@@ -656,7 +662,7 @@ class MainActivity : ComponentActivity() {
         val oldEditor=editor
         val restoreEditor=screen=="chat"&&editorChat==chat&&editorAccount==model.account()&&oldEditor?.hasFocus()==true
         val selectionStart=oldEditor?.selectionStart?:0;val selectionEnd=oldEditor?.selectionEnd?:0
-        editor=null;currentHistory=null;scrollChat=null;mediaHost=null;navigationTitle=null;chatPopup?.dismiss();chatPopup=null
+        closeReactions();editor=null;currentHistory=null;scrollChat=null;mediaHost=null;navigationTitle=null;chatPopup?.dismiss();chatPopup=null
         val root=box(true);root.setBackgroundColor(bg)
         root.setOnApplyWindowInsetsListener{view,insets->
             @Suppress("DEPRECATION")
@@ -666,16 +672,16 @@ class MainActivity : ComponentActivity() {
         if(railVisible&&(screen=="list"||screen=="chat"&&model.flag("always")))root.addView(rail(),dp(56),-1)
         val v=box();v.setPadding(dp(6),0,dp(6),dp(6));root.addView(v,LinearLayout.LayoutParams(0,-1,1f))
         val h=box(true);h.setBackgroundColor(theme.color(palette.sidebar()))
-        h.addView(icon(if(screen=="list"&&!archive)R.drawable.ic_panel_left else R.drawable.ic_arrow_left,"Навигация"){
+        h.addView(icon(if(screen=="list"&&!archive&&folder.isEmpty())R.drawable.ic_panel_left else R.drawable.ic_arrow_left,"Навигация"){
             if(screen=="chat"&&model.d.parent(chat)!="")parentThread()
-            else{if(screen=="list"&&archive){toggleArchive()}else{if(screen=="list")railVisible=!railVisible else screen=if(screen=="details")"chat" else "list";draw()}}
+            else{if(screen=="list"&&(archive||folder.isNotEmpty())){toggleArchive()}else{if(screen=="list")railVisible=!railVisible else screen=if(screen=="details")"chat" else "list";draw()}}
         })
         val title=when(screen){
             "chat"->when(chat){"saved"->"Избранное";"feed"->"Наука и технологии";else->model.title(chat)}
             "details"->"Информация"
             "settings"->"Настройки"
             "profile"->"Профиль"
-            else->if(server!="")model.title(server) else connectionState.title(if(archive)"Архив" else "Фотон")
+            else->if(server!="")model.title(server) else connectionState.title(if(archive)"Архив" else if(folder.isNotEmpty())model.title(folder) else "Фотон")
         }
         val contact=screen=="chat"&&chat!="feed"&&chat!="saved"
         if(contact)h.addView(avatar("avatar.$chat",title){details()},dp(36),dp(36))
@@ -698,9 +704,23 @@ class MainActivity : ComponentActivity() {
             else->settings(v)
         }
         val frame=host?:FrameLayout(this).also{host=it;setContentView(it)}
-        frame.removeAllViews();frame.addView(root,FrameLayout.LayoutParams(-1,-1))
-        val route="$screen:$server:"+if(screen=="chat")chat else archive.toString()
-        if(renderedScreen!=route){renderedScreen=route;animateIn(v,"navigation",8)}
+        val route="$screen:$server:"+if(screen=="chat")chat else "$archive:$tab:$folder"
+        val previous=frame.getChildAt(frame.childCount-1)
+        val changed=renderedScreen!=route
+        val duration=Motion.millis(model,if(folder.isNotEmpty()||archive)"folders" else "navigation",240)
+        previous?.animate()?.cancel()
+        frame.removeAllViews()
+        if(changed&&previous!=null&&duration>0&&frame.width>0){
+            previous.translationX=0f;previous.alpha=1f
+            frame.addView(previous,FrameLayout.LayoutParams(-1,-1))
+            previous.isEnabled=false
+            frame.addView(root,FrameLayout.LayoutParams(-1,-1))
+            val distance=(frame.width*navigationDirection).toFloat()
+            root.translationX=distance
+            previous.animate().translationX(-distance).setDuration(duration.toLong()).start()
+            root.animate().translationX(0f).setDuration(duration.toLong()).withEndAction{if(previous.parent===frame)frame.removeView(previous)}.start()
+        }else frame.addView(root,FrameLayout.LayoutParams(-1,-1))
+        renderedScreen=route
         if(restoreEditor)editor?.let{input->
             input.requestFocus();val length=input.text.length
             input.setSelection(selectionStart.coerceIn(0,length),selectionEnd.coerceIn(0,length))
@@ -748,7 +768,8 @@ class MainActivity : ComponentActivity() {
                 NavigationData.Kind.ARCHIVE->text("Архив · "+model.chats("",true,"").size){toggleArchive()}
                 NavigationData.Kind.SAVED->text("Избранное"){open("saved")}
                 NavigationData.Kind.FEEDS->text("Ленты"){panel{pages.feeds()}}
-                NavigationData.Kind.FOLDER,NavigationData.Kind.CATEGORY->text(
+                NavigationData.Kind.FOLDER->text("›   "+model.title(id),14){folder=id;search="";navigationDirection=1;draw()}.apply{typeface=theme.bold;setTextColor(dim)}
+                NavigationData.Kind.CATEGORY->text(
                     (if(model.flag("closed.$id"))"›  " else "⌄  ")+model.title(id),14){
                     model.toggle("closed.$id")
                     draw()
@@ -773,9 +794,9 @@ class MainActivity : ComponentActivity() {
             v.addView(text("Общая голосовая · макет",14){call=model.title(server);draw()})
             return
         }
-        fun refresh(){adapter.replace(NavigationData.chats(model,tab,archive,search))}
+        fun refresh(){adapter.replace(NavigationData.folderView(model,tab,archive,search,folder))}
         v.addView(input("Поиск по чатам",search).apply{watch{search=it;refresh()}})
-        if(!archive)tabs(v,"tabs",tab){tab=it}
+        if(!archive)tabs(v,"tabs",tab){val groups=listOf("")+model.list("tabs");navigationDirection=if(groups.indexOf(it)>=groups.indexOf(tab))1 else -1;tab=it;folder=""}
         v.addView(text("Поиск сообщений",14){searchPage("",search)})
         refresh();v.fill(list)
     }
@@ -867,7 +888,10 @@ class MainActivity : ComponentActivity() {
         menu.show()
     }
     private fun reactionIcon(key:String):View{
-        if(!Emoji.custom(key))return text(key,21).apply{setPadding(0,0,0,0);gravity=Gravity.CENTER}
+        if(!Emoji.custom(key)){
+            emojiArtwork.drawable(key,dp(26))?.let{graphic->return ImageView(this).apply{setImageDrawable(graphic);scaleType=ImageView.ScaleType.CENTER_INSIDE;setPadding(dp(6),dp(6),dp(6),dp(6));contentDescription=Emoji.label(model,key)}}
+            return text(key,21).apply{setPadding(0,0,0,0);gravity=Gravity.CENTER}
+        }
         return ImageView(this).apply{
             val file=java.io.File(mediaDir,key)
             if(android.os.Build.VERSION.SDK_INT>=28){
@@ -881,15 +905,26 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun react(id:String,key:String){
-        guarded{model.react(id,key)}
+        guarded{model.react(id,key);Emoji.used(model,key)}
         if(screen=="chat"&&currentHistory!=null){currentHistory?.refresh(visibleMessages(),false);save()}
         else draw()
     }
+    private fun closeReactions(){reactionOverlay?.let{(it.parent as? FrameLayout)?.removeView(it)};reactionOverlay=null}
     private fun chooseEmoji(id:String,insert:EditText?=null){
         if(insert!=null){showMedia("Эмодзи",insert);return}
-        val picker=AlertDialog.Builder(this).setPositiveButton("Готово",null).create()
-        picker.setView(ScrollView(this).apply{addView(emojiContent(id,null){picker.dismiss()})})
-        picker.show()
+        val frame=host?:return
+        if(reactionOverlay!=null){closeReactions();return}
+        val layer=FrameLayout(this).apply{setOnClickListener{closeReactions()}}
+        val panel=box().apply{
+            setPadding(dp(10),dp(8),dp(10),dp(8));background=shape(this@MainActivity.panel,12)
+            isClickable=true;elevation=dp(12).toFloat()
+        }
+        val header=box(true);header.fill(text("Реакции",18));header.addView(icon(R.drawable.ic_x,"Закрыть"){closeReactions()});panel.addView(header)
+        panel.addView(ScrollView(this).apply{addView(emojiContent(id,null){closeReactions()})},LinearLayout.LayoutParams(-1,0,1f))
+        val width=minOf((frame.width-dp(20)).coerceAtLeast(dp(160)),dp(400));val height=minOf((frame.height-dp(100)).coerceAtLeast(dp(180)),dp(420))
+        val params=FrameLayout.LayoutParams(width,height,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply{bottomMargin=dp(76)}
+        layer.addView(panel,params);frame.addView(layer,FrameLayout.LayoutParams(-1,-1));reactionOverlay=layer
+        animateIn(panel,"menus",0,12)
     }
     private fun emojiContent(id:String,insert:EditText?,close:()->Unit):View{
         val body=box()
@@ -907,7 +942,7 @@ class MainActivity : ComponentActivity() {
                 val b=reactionIcon(key)
                 if(model.actors(id,key).contains("Я"))b.background=shape(accent,5)
                 fun applyKey(chosen:String){
-                    if(insert==null)react(id,chosen) else{
+                    if(insert==null){react(id,chosen);close();return} else{
                         Emoji.used(model,chosen)
                         val start=minOf(insert.selectionStart,insert.selectionEnd).coerceAtLeast(0)
                         val end=maxOf(insert.selectionStart,insert.selectionEnd).coerceAtLeast(start)
@@ -1158,6 +1193,10 @@ class MainActivity : ComponentActivity() {
             }
             if(value.length>start)value.setSpan(style,start,value.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        if(EmojiAppearance.selected(model)!=EmojiAppearance.SYSTEM){
+            val matcher=java.util.regex.Pattern.compile("\\X").matcher(value)
+            while(matcher.find())emojiArtwork.drawable(matcher.group(),dp(20))?.let{value.setSpan(ImageSpan(it,ImageSpan.ALIGN_BASELINE),matcher.start(),matcher.end(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
+        }
         view.text=value
         if(clickable){
             view.setLinkTextColor(ink)
@@ -1355,7 +1394,7 @@ class MainActivity : ComponentActivity() {
         reply.visibility=if(model.d.accessible(model.get("reply.$chat")))View.VISIBLE else View.GONE
         v.addView(reply)
         val composer=box(true).apply{setPadding(dp(3),dp(3),dp(3),dp(3));background=shape(panel,6)}
-        val field=input("Сообщение…",model.get("draft.$chat"))
+        val field=input("Сообщение…",model.get("draft.$chat")).apply{textSize=model.number("composerFont").takeIf{it>0}?.coerceIn(14,22)?.toFloat()?:17f}
         editor=field;editorChat=chat;editorAccount=model.account()
         field.inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         field.maxLines=4
@@ -1472,7 +1511,18 @@ class MainActivity : ComponentActivity() {
             v.addView(HorizontalScrollView(this).apply{addView(categories)})
             content.addView(text(settingsCategory,20).apply{typeface=theme.bold})
             when(settingsCategory){
-                "Внешний вид"->for((k,n) in mapOf("phosphor" to "Иконки Phosphor вместо Lucide","light" to "Светлая тема","dense" to "Плотный список чатов","large" to "Крупный шрифт","flat" to "Сообщения без пузырей"))option(k,n)
+                "Внешний вид"->{
+                    for((k,n) in mapOf("phosphor" to "Иконки Phosphor вместо Lucide","light" to "Светлая тема","dense" to "Плотный список чатов","large" to "Крупный шрифт","flat" to "Сообщения без пузырей"))option(k,n)
+                    content.addView(text("Эмодзи · "+EmojiAppearance.selected(model)){
+                        val packs=EmojiAppearance.values()
+                        choose("Набор эмодзи",packs.map{it.toString()}){packs[it].select(model)}
+                    })
+                    val sample=box(true);for(key in listOf("😀","🥰","🤔","🔥","🚀"))sample.addView(reactionIcon(key),dp(42),dp(42));content.addView(sample)
+                    content.addView(text("Размер поля ввода · "+model.number("composerFont").takeIf{it>0}?.toString()?.let{"$it пкс"}.orEmpty().ifEmpty{"17 пкс"}){
+                        val values=(14..22).toList();choose("Размер текста",values.map{"$it пкс"}){model.set("composerFont",values[it].toString())}
+                    })
+                    content.addView(text("Лицензии эмодзи",14){AlertDialog.Builder(this).setTitle("Лицензии").setMessage("Noto Emoji — Google и участники, Apache 2.0 / OFL 1.1. Twemoji — Twitter, Inc. и участники, CC BY 4.0, уменьшенные изображения в атласе. Системные шрифты не распространяются с приложением.").setPositiveButton("Закрыть",null).show()})
+                }
                 "Анимации"->{
                     option("noAnimations","Отключить все анимации")
                     content.addView(text("Скорость · "+model.value("animationSpeed","Обычные")){

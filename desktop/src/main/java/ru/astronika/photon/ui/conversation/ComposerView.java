@@ -17,7 +17,7 @@ public final class ComposerView extends HBox {
         VBox.setMargin(this,new Insets(4,12,10,12));resize(editor);
     }
     private static void resize(TextArea editor){
-        int columns=Math.max(15,(int)((editor.getWidth()-18)/7.0));
+        int columns=Math.max(15,(int)((editor.getWidth()-18)/Math.max(7,editor.getFont().getSize()*.53)));
         int lines=0;
         for(String part:editor.getText().split("\n",-1))lines+=Math.max(1,(part.length()+columns-1)/columns);
         int count=Math.max(1,Math.min(5,lines));

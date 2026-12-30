@@ -82,3 +82,12 @@
 .forward-row{-fx-padding:7 8;}
 .settings-section{-fx-min-width:150;-fx-alignment:center-left;}
 .send-action{-fx-background-color:-select;-fx-background-radius:5;}
+.reaction-popover { -fx-background-color: -surface; -fx-background-radius: 12; -fx-border-color: -line; -fx-border-radius: 12; -fx-padding: 12; -fx-effect: dropshadow(gaussian,rgba(0,0,0,.32),18,0,0,5); }
+.folder-row.drop-target { -fx-border-color: -signal; -fx-border-width: 2; -fx-border-radius: 8; }
+.thread-source { -fx-padding: 10; -fx-border-color: -signal; -fx-border-width: 0 0 0 3; }
+.thread-reply { -fx-border-color: -line; -fx-border-width: 0 0 0 2; }
+.settings-card { -fx-background-color: -side; -fx-background-radius: 9; -fx-padding: 14; -fx-spacing: 12; }
+.settings-sidebar { -fx-background-color: -side; -fx-spacing: 5; }
+.tab-indicator { -fx-background-color: -signal; -fx-background-radius: 2; }
+.search-result { -fx-background-color: -side; -fx-background-radius: 7; -fx-padding: 9; }
+.search-result:hover { -fx-background-color: -select; }

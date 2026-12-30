@@ -50,7 +50,7 @@ final class FxPages implements Pages.Host {
     private void mount(VBox box,double top){
         box.setPadding(new Insets(12));box.setFillWidth(true);
         scroll.setContent(box);
-        a.root.setRight(scroll);a.layoutPanels();
+        a.openRight(scroll,334);
         Platform.runLater(()->scroll.setVvalue(top));
     }
     HBox header(String name){
@@ -78,7 +78,7 @@ final class FxPages implements Pages.Host {
         }
         mount(box,pos);
     }
-    public void close(){live.disconnect();stack.clear();serial++;if(pending!=null)pending.cancel(true);a.change();}
+    public void close(){live.disconnect();stack.clear();serial++;if(pending!=null)pending.cancel(true);a.closeRight();a.save();}
     public void refresh(){double top=scroll.getVvalue();a.change();render(top);}
     public void open(String c,String m){stack.clear();a.go(c,m);}
     public void confirm(String q,Runnable yes){if(a.confirm(q,"Подтвердить"))yes.run();}
@@ -144,19 +144,26 @@ final class FxPages implements Pages.Host {
         stack.clear();VBox results=a.col();TextField q=new TextField(initial);q.setPromptText("Слова или «точная фраза»");
         ComboBox<String> order=new ComboBox<>();order.getItems().addAll("Новые","Старые","Релевантность");order.setValue("Новые");
         DatePicker from=new DatePicker(),until=new DatePicker();from.setPromptText("С даты");until.setPromptText("По дату");
-        from.setPrefWidth(135);until.setPrefWidth(135);
+        from.setPrefWidth(130);until.setPrefWidth(130);
+        TextField author=new TextField();author.setPromptText("Имя или @имя автора");
+        ComboBox<String> kind=new ComboBox<>();kind.getItems().setAll("Любые сообщения","Файлы","Ссылки","Голосовые","Кружочки","PDF","С реакциями");kind.setValue("Любые сообщения");kind.setMaxWidth(Double.MAX_VALUE);
+        ComboBox<String> scopeBox=new ComboBox<>();scopeBox.getItems().setAll("Все чаты","Текущий чат");scopeBox.setValue(scope.isEmpty()?"Все чаты":"Текущий чат");
+        String currentScope=scope.isEmpty()?a.current():scope;
+        Supplier<String> selectedScope=()->scopeBox.getValue().equals("Текущий чат")?currentScope:"";
         int[] start={0};PauseTransition pause=new PauseTransition(Duration.millis(190));
         String account=w.account();
-        Supplier<String> query=()->q.getText()+(from.getValue()==null?"":" с:"+from.getValue())+(until.getValue()==null?"":" по:"+until.getValue());
+        Supplier<String> query=()->q.getText()+(from.getValue()==null?"":" с:"+from.getValue())+(until.getValue()==null?"":" по:"+until.getValue())
+            +(author.getText().isBlank()?"":" от:\""+author.getText().replace("\"","").trim()+"\"")
+            +switch(kind.getValue()){case "Файлы"->" есть:файл";case "Ссылки"->" есть:ссылка";case "Голосовые"->" тип:голос";case "Кружочки"->" тип:кружок";case "PDF"->" тип:pdf";case "С реакциями"->" есть:реакция";default->"";};
         Runnable run=new Runnable(){public void run(){
             long request=++serial;if(pending!=null)pending.cancel(true);
-            String filter=query.get(),sort=order.getValue();int offset=start[0];
+            String filter=query.get(),sort=order.getValue(),where=selectedScope.get();int offset=start[0];
             pause.setOnFinished(e->{
                 if(request!=serial||q.getScene()==null||!w.account().equals(account))return;
                 Workspace snapshot=w.snapshotForSearch();
                 pending=a.work.submit(()->{
                     try{
-                        var ids=new Search(snapshot,filter,ZoneId.systemDefault()).results(scope,sort,offset,31);
+                        var ids=new Search(snapshot,filter,ZoneId.systemDefault()).results(where,sort,offset,31);
                         Platform.runLater(()->{
                             if(request!=serial||q.getScene()==null||!w.account().equals(account))return;
                             results.getChildren().clear();
@@ -179,7 +186,7 @@ final class FxPages implements Pages.Host {
                                 snippet.getStyleClass().add("emoji-text");snippet.setPrefWidth(254);
                                 b.setGraphic(a.col(a.dim(w.get("author."+m)+"   "+w.time(m,"dd.MM.yyyy HH:mm")),snippet));
                                 b.setAccessibleText(hit.before+hit.match+hit.after);
-                                b.setAlignment(Pos.CENTER_LEFT);b.setMaxWidth(287);results.getChildren().add(b);
+                                b.setAlignment(Pos.CENTER_LEFT);b.setMaxWidth(Double.MAX_VALUE);a.cls(b,"search-result");results.getChildren().add(b);
                             }
                             if(offset>0)results.getChildren().add(a.btn("Предыдущие",()->{start[0]-=30;run();}));
                             if(ids.size()>30)results.getChildren().add(a.btn("Далее",()->{start[0]+=30;run();}));
@@ -189,15 +196,15 @@ final class FxPages implements Pages.Host {
             });pause.playFromStart();
         }};
         Runnable reset=()->{start[0]=0;run.run();};
-        q.textProperty().addListener((o,x,y)->reset.run());from.setOnAction(e->reset.run());until.setOnAction(e->reset.run());order.setOnAction(e->reset.run());
+        q.textProperty().addListener((o,x,y)->reset.run());from.setOnAction(e->reset.run());until.setOnAction(e->reset.run());order.setOnAction(e->reset.run());author.textProperty().addListener((o,x,y)->reset.run());kind.setOnAction(e->reset.run());scopeBox.setOnAction(e->reset.run());
         MenuButton hints=new MenuButton("Фильтры");
         for(String t:new String[]{"от:@","в:","тип:pdf","серия:","метка:","есть:ссылка","есть:закреп","есть:реакция","есть:я","есть:новое","есть:упоминание"}){
             MenuItem m=new MenuItem(t);m.setOnAction(e->{q.appendText(" "+t);q.requestFocus();});hints.getItems().add(m);
         }
-        VBox content=a.col(header("Поиск"),a.dim("Локально · "+(scope.isEmpty()?"Все чаты":w.d.path(scope))),q,a.row(from,until),a.row(order,hints),
+        VBox content=a.col(header("Поиск"),q,scopeBox,author,kind,a.row(from,until),a.row(order,hints),
             a.row(a.btn("Везде",()->search("",q.getText())),a.btn("Сохранить",()->{
                 if(query.get().isBlank())return;
-                String id=w.create("queries",query.get());w.set("scope."+id,scope);w.add("short",id);a.save();
+                String id=w.create("queries",query.get());w.set("scope."+id,selectedScope.get());w.add("short",id);a.save();
             })),results);
         mount(content,0);q.requestFocus();run.run();
     }
