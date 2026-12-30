@@ -18,4 +18,15 @@ class MobileHistory(val ids:MutableList<String>,private val list:ListView,privat
             list.setSelectionFromTop(index,top)
         }
     }
+    fun animateSent(id:String,duration:Int){
+        if(duration<=0)return
+        list.post {
+            val position=ids.indexOf(id)
+            val row=if(position>=0)list.getChildAt(position-list.firstVisiblePosition) else null
+            row?.let {
+                it.animate().cancel();it.alpha=.35f;it.translationY=30*it.resources.displayMetrics.density;it.scaleX=.97f;it.scaleY=.93f
+                it.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(duration.toLong()).start()
+            }
+        }
+    }
 }

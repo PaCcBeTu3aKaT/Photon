@@ -103,7 +103,7 @@ public final class Photon extends Application {
             refreshSidebar(archive?1:-1,"folders");
         }else draw();save();
     }
-    private void enterFolder(String id){folder=id;query="";updateNavigationTitle(false);refreshSidebar(1,"folders");save();}
+    private void enterFolder(String id){folder=id;query="";if(navView!=null&&navView.getProperties().get("search") instanceof TextField search&&!search.getText().isEmpty())search.clear();updateNavigationTitle(false);refreshSidebar(1,"folders");save();}
     private void systemFolder(String id){if(id.equals("archive"))toggleArchive();else if(id.equals("saved"))open("saved");else panels.show(pages::feeds);}
     void forwardMessages(List<String> ids){
         if(ids.isEmpty())return;
@@ -803,7 +803,7 @@ public final class Photon extends Application {
             
             field.setPromptText(saved?"Добавить заметку":"Написать сообщение…");HBox.setHgrow(field,Priority.ALWAYS);
             field.textProperty().addListener((o,a,b)->{w.set("draft."+c,b);syncDraft(c);delay.playFromStart();});
-            Runnable submit=()->{if(field.getText().isBlank())return;w.set("anchor."+c,"");String i=w.send(c,"Я",field.getText());w.set("silent."+i,w.get("silent."+c));if(saved)w.add("saved",i);boolean wasFiltered=!filter.isEmpty()||!tag.isEmpty();filter=tag="";if(wasFiltered){change();}else{field.clear();refreshConversation(true);if(history!=null){ListView<String> visibleHistory=history;Platform.runLater(()->visibleHistory.lookupAll(".list-cell").stream().filter(n->n instanceof ListCell<?> cell&&i.equals(cell.getItem())).findFirst().ifPresent(n->FxMotion.enter(n,w,"messages",200,0,9)));}}if(field!=null)field.requestFocus();};
+            Runnable submit=()->{if(field.getText().isBlank())return;w.set("anchor."+c,"");String i=w.send(c,"Я",field.getText());w.set("silent."+i,w.get("silent."+c));if(saved)w.add("saved",i);boolean wasFiltered=!filter.isEmpty()||!tag.isEmpty();filter=tag="";if(wasFiltered){change();}else{field.clear();refreshConversation(true);if(history!=null){ListView<String> visibleHistory=history;Platform.runLater(()->{if(history!=visibleHistory)return;visibleHistory.applyCss();visibleHistory.layout();visibleHistory.lookupAll(".list-cell").stream().filter(n->n instanceof ListCell<?> cell&&i.equals(cell.getItem())).map(n->((ListCell<?>)n).getGraphic()).findFirst().ifPresent(n->FxMotion.sent(n,w));});}}if(field!=null)field.requestFocus();};
             field.addEventHandler(javafx.event.ActionEvent.ACTION,e->submit.run());
             field.addEventFilter(KeyEvent.KEY_PRESSED,e->{
                 if(e.getCode()==KeyCode.ENTER&&!e.isShiftDown()&&w.flag("ctrlEnter")==e.isControlDown()){e.consume();submit.run();}
@@ -857,7 +857,7 @@ public final class Photon extends Application {
                 Button b=item(switch(category){case "Внешний вид"->"smile";case "Чаты"->"messages_square";case "Запись"->"mic";case "Аккаунты"->"user_round";default->"settings";},category,()->{settingsCategory=category;draw();});
                 if(settingsCategory.equals(category))cls(b,"active");sidebar.getChildren().add(b);
             }
-            sidebar.setPrefWidth(190);sidebar.setMinWidth(165);sidebar.setPadding(new Insets(16));
+            sidebar.setPrefWidth(225);sidebar.setMinWidth(215);sidebar.setPadding(new Insets(16));
             v.getChildren().setAll(row(icon("arrow_left","Назад",()->{page="";draw();}),title(settingsCategory)));
         }
         if(page.equals("Профиль")){

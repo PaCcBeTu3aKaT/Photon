@@ -23,4 +23,17 @@ public final class FxMotion {
         both.setOnFinished(e->{if(n.getProperties().get(KEY)==both)n.getProperties().remove(KEY);});
         both.play();
     }
+    /** New outgoing message settles upward from the composer; no animation on recycled cells. */
+    public static void sent(Node n,Workspace w){
+        if(n==null)return;
+        Object old=n.getProperties().remove(KEY);if(old instanceof Animation a)a.stop();
+        n.setTranslateX(0);n.setTranslateY(0);n.setScaleX(1);n.setScaleY(1);n.setOpacity(1);
+        int ms=Motion.millis(w,"messages",280);if(ms<=0)return;
+        n.setTranslateY(30);n.setScaleX(.97);n.setScaleY(.93);n.setOpacity(.38);
+        var move=new TranslateTransition(Duration.millis(ms),n);move.setToY(0);move.setInterpolator(Interpolator.EASE_OUT);
+        var fade=new FadeTransition(Duration.millis(ms),n);fade.setToValue(1);
+        var scale=new ScaleTransition(Duration.millis(ms),n);scale.setToX(1);scale.setToY(1);scale.setInterpolator(Interpolator.EASE_OUT);
+        var both=new ParallelTransition(move,fade,scale);n.getProperties().put(KEY,both);
+        both.setOnFinished(e->{if(n.getProperties().get(KEY)==both)n.getProperties().remove(KEY);});both.play();
+    }
 }

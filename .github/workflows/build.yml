@@ -118,6 +118,10 @@ jobs:
           cmp core/src/main/resources/emoji.tsv "$RUNNER_TEMP/emoji.tsv"
           unzip -p "$apk" emoji-ru.tsv.gz > "$RUNNER_TEMP/emoji-ru.tsv.gz"
           cmp core/src/main/resources/emoji-ru.tsv.gz "$RUNNER_TEMP/emoji-ru.tsv.gz"
+          for resource in emoji.png emoji-twemoji.png emoji-twemoji-missing.txt TWEMOJI-GRAPHICS-LICENSE.txt NOTO-APACHE-2.0.txt; do
+            unzip -p "$apk" "$resource" > "$RUNNER_TEMP/$resource"
+            cmp "core/src/main/resources/$resource" "$RUNNER_TEMP/$resource"
+          done
           rm -f "$key"
       - uses: actions/upload-artifact@v4
         with:
@@ -157,7 +161,7 @@ jobs:
           - macOS — arm64 для Apple Silicon или x64 для Intel. Приложение с локальной подписью, без нотариального заверения Apple.
           - Android 8+ — тестовый APK с временной подписью. Обновление поверх другой сборки может быть невозможно. Удаление приложения стирает его локальные данные.
           - Linux x64 — запустите Photon/bin/Photon.
-          В настольные архивы входит Java. Обновлены окно чата, панель информации и реакции. Голосовые сохраняются локально. Для записи кружков на ПК нужен FFmpeg в PATH.
+          В настольные архивы входит Java. Обновлены переходы чатов и папок, ширина панелей, реакции, поиск и настройки. Эмодзи: системные, Noto Emoji и Twemoji (см. docs/Emoji.md). Голосовые сохраняются локально. Для записи кружков на ПК нужен FFmpeg в PATH.
           NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release already exists. Preserving published files."

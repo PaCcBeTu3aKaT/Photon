@@ -91,3 +91,7 @@
 .tab-indicator { -fx-background-color: -signal; -fx-background-radius: 2; }
 .search-result { -fx-background-color: -side; -fx-background-radius: 7; -fx-padding: 9; }
 .search-result:hover { -fx-background-color: -select; }
+
+.check-box .box { -fx-background-color: -surface; -fx-border-color: -dim; -fx-border-radius: 4; -fx-background-radius: 4; }
+.check-box:selected .box { -fx-background-color: -signal; -fx-border-color: -signal; }
+.check-box:selected .mark { -fx-background-color: -base; }

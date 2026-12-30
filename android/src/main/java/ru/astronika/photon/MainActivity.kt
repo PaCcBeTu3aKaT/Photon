@@ -1415,7 +1415,7 @@ class MainActivity : ComponentActivity() {
             tag="";filter=""
             if(filtered){draw()}else{
                 field.setText("");reply.visibility=View.GONE
-                currentHistory?.refresh(visibleMessages(),true);save()
+                currentHistory?.refresh(visibleMessages(),true);currentHistory?.animateSent(i,Motion.millis(model,"messages",280));save()
             }
         }
         lateinit var record:ImageButton
