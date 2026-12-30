@@ -18,8 +18,13 @@ final class PresentationTest {
         assertEquals("сохранить",w.get("draft."+chat));
         var pack=ru.astronika.photon.ui.media.EmojiAppearance.SYSTEM;
         assertEquals(pack,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
-        ru.astronika.photon.ui.media.EmojiAppearance.TWEMOJI.select(w);
-        assertTrue(ru.astronika.photon.ui.media.EmojiAppearance.selected(w).twemoji(ru.astronika.photon.Emoji.index("😀")));
+        ru.astronika.photon.ui.media.EmojiAppearance.NOTO.select(w);
+        assertEquals(ru.astronika.photon.ui.media.EmojiAppearance.NOTO,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
+        // A saved setting from mock.7 must not crash or reference a removed resource.
+        w.set("emojiAppearance","TWEMOJI");
+        assertEquals(pack,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
+        assertEquals(2,ru.astronika.photon.ui.media.EmojiAppearance.values().length);
+        assertNull(ru.astronika.photon.ui.media.EmojiAppearance.class.getResource("/emoji-twemoji.png"));
     }
     @Test void foldersPinSearchAndDraft() throws Exception {
         Workspace w=new Workspace(null);

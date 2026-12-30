@@ -1521,7 +1521,7 @@ class MainActivity : ComponentActivity() {
                     content.addView(text("Размер поля ввода · "+model.number("composerFont").takeIf{it>0}?.toString()?.let{"$it пкс"}.orEmpty().ifEmpty{"17 пкс"}){
                         val values=(14..22).toList();choose("Размер текста",values.map{"$it пкс"}){model.set("composerFont",values[it].toString())}
                     })
-                    content.addView(text("Лицензии эмодзи",14){AlertDialog.Builder(this).setTitle("Лицензии").setMessage("Noto Emoji — Google и участники, Apache 2.0 / OFL 1.1. Twemoji — Twitter, Inc. и участники, CC BY 4.0, уменьшенные изображения в атласе. Системные шрифты не распространяются с приложением.").setPositiveButton("Закрыть",null).show()})
+                    content.addView(text("Лицензии эмодзи",14){AlertDialog.Builder(this).setTitle("Лицензии").setMessage("Noto Emoji — Google и участники, Apache 2.0 / OFL 1.1. Системные шрифты не распространяются с приложением.").setPositiveButton("Закрыть",null).show()})
                 }
                 "Анимации"->{
                     option("noAnimations","Отключить все анимации")
