@@ -15,7 +15,8 @@ import javafx.scene.text.Font;
 final class ChatEmoji {
     private final Photon app;
     private final Workspace w;
-    private final Image atlas=new Image(getClass().getResourceAsStream("/emoji.png"));
+    private Image atlas;
+    private Image twemoji;
     private final String systemFamily=List.of("Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","Noto Emoji").stream().filter(Font.getFamilies()::contains).findFirst().orElse("");
     private final Map<String, Image> custom=new LinkedHashMap<>(64,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<String,Image> e){return size()>96;}
@@ -37,7 +38,13 @@ final class ChatEmoji {
             if(pack==EmojiAppearance.SYSTEM&&!systemFamily.isEmpty()){
                 Label nativeEmoji=new Label(key);nativeEmoji.setStyle("-fx-font-family:'"+systemFamily+"';-fx-font-size:"+size+"px;");return nativeEmoji;
             }
-            v=new ImageView(atlas);
+            if(pack.twemoji(i)){
+                if(twemoji==null)twemoji=new Image(getClass().getResourceAsStream("/emoji-twemoji.png"));
+                v=new ImageView(twemoji);
+            }else{
+                if(atlas==null)atlas=new Image(getClass().getResourceAsStream("/emoji.png"));
+                v=new ImageView(atlas);
+            }
             v.setViewport(new Rectangle2D(i%64*32,i/64*32,32,32));
         }
         v.setFitWidth(size);v.setFitHeight(size);v.setPreserveRatio(true);

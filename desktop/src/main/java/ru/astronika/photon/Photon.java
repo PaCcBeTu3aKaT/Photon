@@ -840,7 +840,7 @@ public final class Photon extends Application {
         ComboBox<EmojiAppearance> packs=new ComboBox<>();packs.getItems().setAll(EmojiAppearance.values());packs.setValue(EmojiAppearance.selected(w));
         packs.setOnAction(e->{packs.getValue().select(w);change();});
         HBox preview=row();for(String key:List.of("😀","🥰","🤔","🔥","🚀","🎉"))preview.getChildren().add(emoji.picture(key,30));
-        return cls(col(title("Эмодзи"),row(label("Оформление"),gap(),packs),preview,dim("Системные зависят от ОС. Если шрифта нет, используется Noto. Noto Emoji · Apache/OFL."),btn("Лицензии",()->info("Эмодзи","Noto Emoji — Google и участники, Apache 2.0 / OFL 1.1. Источники и лицензии включены в core.jar."))),"settings-card");
+        return cls(col(title("Эмодзи"),row(label("Оформление"),gap(),packs),preview,dim("Системные зависят от ОС. Если шрифта нет, используется Noto. Noto Emoji · Apache/OFL; Twemoji · CC BY 4.0."),btn("Лицензии",()->info("Эмодзи","Noto Emoji — Google и участники, Apache 2.0 / OFL 1.1. Twemoji — Twitter, Inc. и участники; графика CC BY 4.0, изменён размер и создан атлас. Источники и лицензии включены в core.jar."))),"settings-card");
     }
     private Node fontSettings(){
         ComboBox<Integer> sizes=new ComboBox<>();sizes.getItems().setAll(14,15,16,17,18,19,20,21,22);sizes.setValue(composerFont());
@@ -958,7 +958,7 @@ public final class Photon extends Application {
                     for(String type:List.of("Эмодзи","Стикеры","GIF")){showMedia(type);if(!mediaHost.isVisible())throw new AssertionError("Media selector");}
                     toggleMedia();if(mediaHost.isVisible())throw new AssertionError("Media toggle");
                     String msg=w.last(current());
-                    EmojiAppearance.NOTO.select(w);emoji.pick(msg);
+                    EmojiAppearance.TWEMOJI.select(w);emoji.pick(msg);
                     sceneRoot.applyCss();sceneRoot.layout();
                     if(overlay.getChildren().isEmpty())throw new AssertionError("Reaction overlay did not open");
                     ImageIO.write(SwingFXUtils.fromFXImage(sceneRoot.snapshot(null,null),null),"png",new File("build/reactions.png"));

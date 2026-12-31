@@ -16,15 +16,37 @@ final class PresentationTest {
         assertFalse(NavigationData.folderView(w,"",false,"","").contains(entry));
         assertTrue(NavigationData.folderView(w,"",false,"",folder).contains(entry));
         assertEquals("сохранить",w.get("draft."+chat));
-        var pack=ru.astronika.photon.ui.media.EmojiAppearance.SYSTEM;
+        var pack=ru.astronika.photon.ui.media.EmojiAppearance.TWEMOJI;
         assertEquals(pack,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
+        ru.astronika.photon.ui.media.EmojiAppearance.SYSTEM.select(w);
+        assertEquals(ru.astronika.photon.ui.media.EmojiAppearance.SYSTEM,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
         ru.astronika.photon.ui.media.EmojiAppearance.NOTO.select(w);
         assertEquals(ru.astronika.photon.ui.media.EmojiAppearance.NOTO,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
-        // A saved setting from mock.7 must not crash or reference a removed resource.
         w.set("emojiAppearance","TWEMOJI");
         assertEquals(pack,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
-        assertEquals(2,ru.astronika.photon.ui.media.EmojiAppearance.values().length);
-        assertNull(ru.astronika.photon.ui.media.EmojiAppearance.class.getResource("/emoji-twemoji.png"));
+        assertEquals(3,ru.astronika.photon.ui.media.EmojiAppearance.values().length);
+        w.set("emojiAppearance","UNKNOWN");
+        assertEquals(pack,ru.astronika.photon.ui.media.EmojiAppearance.selected(w));
+        assertTrue(pack.twemoji(ru.astronika.photon.Emoji.index("😀")));
+        assertFalse(pack.twemoji(-1));
+        try(var stream=ru.astronika.photon.Emoji.class.getResourceAsStream("/emoji.tsv");
+            var reader=new java.io.BufferedReader(new java.io.InputStreamReader(stream,java.nio.charset.StandardCharsets.UTF_8))){
+            int count=0;
+            for(String line;(line=reader.readLine())!=null;){
+                String key=line.split("\\t",2)[0];
+                assertTrue(pack.twemoji(ru.astronika.photon.Emoji.index(key)),key);
+                count++;
+            }
+            assertEquals(3773,count);
+        }
+        try(var stream=pack.getClass().getResourceAsStream("/emoji-twemoji.png")){
+            assertNotNull(stream);
+            var image=javax.imageio.ImageIO.read(stream);
+            assertNotNull(image);
+            assertEquals(2048,image.getWidth());
+            assertEquals(1888,image.getHeight());
+        }
+        assertNotNull(pack.getClass().getResource("/TWEMOJI-GRAPHICS-LICENSE.txt"));
     }
     @Test void foldersPinSearchAndDraft() throws Exception {
         Workspace w=new Workspace(null);

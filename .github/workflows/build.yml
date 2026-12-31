@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 env:
-  TAG: v0.1.0-mock.8
+  TAG: v0.1.0-mock.9
 jobs:
   desktop:
     strategy:
@@ -56,7 +56,7 @@ jobs:
       - name: Package native launcher and runtime
         shell: pwsh
         run: |
-          jpackage --type app-image --input desktop/build/install/desktop/lib --main-jar desktop.jar --main-class ru.astronika.photon.Launch --name Photon --app-version 8 --dest out --add-modules java.desktop,java.sql,java.xml,jdk.unsupported,java.logging,java.naming,java.management,jdk.charsets,java.scripting,jdk.unsupported.desktop --java-options '--enable-native-access=ALL-UNNAMED'
+          jpackage --type app-image --input desktop/build/install/desktop/lib --main-jar desktop.jar --main-class ru.astronika.photon.Launch --name Photon --app-version 9 --dest out --add-modules java.desktop,java.sql,java.xml,jdk.unsupported,java.logging,java.naming,java.management,jdk.charsets,java.scripting,jdk.unsupported.desktop --java-options '--enable-native-access=ALL-UNNAMED'
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $file = "Photon-$env:TAG-$env:TARGET"
           New-Item -ItemType Directory -Path dist
@@ -118,11 +118,10 @@ jobs:
           cmp core/src/main/resources/emoji.tsv "$RUNNER_TEMP/emoji.tsv"
           unzip -p "$apk" emoji-ru.tsv.gz > "$RUNNER_TEMP/emoji-ru.tsv.gz"
           cmp core/src/main/resources/emoji-ru.tsv.gz "$RUNNER_TEMP/emoji-ru.tsv.gz"
-          for resource in emoji.png NOTO-LICENSE.txt NOTO-APACHE-2.0.txt; do
+          for resource in emoji.png emoji-twemoji.png emoji-twemoji-missing.txt TWEMOJI-GRAPHICS-LICENSE.txt TWEMOJI-CODE-LICENSE.txt NOTO-LICENSE.txt NOTO-APACHE-2.0.txt; do
             unzip -p "$apk" "$resource" > "$RUNNER_TEMP/$resource"
             cmp "core/src/main/resources/$resource" "$RUNNER_TEMP/$resource"
           done
-          if unzip -Z1 "$apk" | grep -i twemoji; then echo "Removed emoji pack present in APK"; exit 1; fi
           rm -f "$key"
       - uses: actions/upload-artifact@v4
         with:
@@ -162,7 +161,7 @@ jobs:
           - macOS — arm64 для Apple Silicon или x64 для Intel. Приложение с локальной подписью, без нотариального заверения Apple.
           - Android 8+ — тестовый APK с временной подписью. Обновление поверх другой сборки может быть невозможно. Удаление приложения стирает его локальные данные.
           - Linux x64 — запустите Photon/bin/Photon.
-          В настольные архивы входит Java. Обновлены переходы чатов и папок, ширина панелей, реакции, поиск и настройки. Эмодзи: системные и Noto Emoji (см. docs/Emoji.md). Голосовые сохраняются локально. Для записи кружков на ПК нужен FFmpeg в PATH.
+          В настольные архивы входит Java. Обновлены переходы чатов и папок, ширина панелей, реакции, поиск и настройки. Эмодзи: Twemoji по умолчанию, системные и Noto Emoji (см. docs/Emoji.md). Голосовые сохраняются локально. Для записи кружков на ПК нужен FFmpeg в PATH.
           NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release already exists. Preserving published files."
